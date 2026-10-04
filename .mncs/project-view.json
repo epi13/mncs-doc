@@ -99,14 +99,14 @@
   ],
   "dependencies": [
     {
-      "contract": "mncs.compiler.declaration-inventory/1",
+      "contract": "mncs.compiler.declaration-inventory",
       "envelope": {
         "op": "any"
       },
       "required": true
     },
     {
-      "contract": "mncs.compiler.test-inventory/1",
+      "contract": "mncs.compiler.test-inventory",
       "envelope": {
         "op": "any"
       },
@@ -131,7 +131,7 @@
   "purpose": "mncs-doc owns the documentation semantic model, xref resolution, validation, example linkage, renderers, and indexes; language/compiler/project facts remain owned by their source repositories and are consumed read-only.",
   "repository": "mncs-doc",
   "schema_version": "mncs.project-view/1",
-  "source_identity": "sha256:1bc713d474708c06954fb0d0e64d4aa83e8f410134937101aab9f594e4c77c6f",
+  "source_identity": "sha256:168d1f14420a0049fefedf1cbe226ef84aa61f1a01016fbd424523b587503061",
   "structure": {
     "layout": "mncs.repository-layout/1",
     "surfaces": [
