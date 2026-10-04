@@ -1,7 +1,7 @@
 {
   "schema_version": "mncs-family.repository-manifest/v0alpha1",
   "repository": "mncs-doc",
-  "revision": 3,
+  "revision": 4,
   "manifest_location": "in-repository",
   "authority": {
     "note": "mncs-doc owns the documentation semantic model, xref resolution, validation, example linkage, renderers, and indexes; language/compiler/project facts remain owned by their source repositories and are consumed read-only."
@@ -168,14 +168,14 @@
     ],
     "consumes": [
       {
-        "contract": "mncs.compiler.declaration-inventory/1",
+        "contract": "mncs.compiler.declaration-inventory",
         "envelope": {
           "op": "any"
         },
         "required": true
       },
       {
-        "contract": "mncs.compiler.test-inventory/1",
+        "contract": "mncs.compiler.test-inventory",
         "envelope": {
           "op": "any"
         },
