@@ -25,6 +25,7 @@ def model():
             'evidence': {'check': proof(declarations)}}}
 
 
+@pytest.mark.native
 def test_actual_native_milestone_completion_and_stale_evidence():
     data = model()
     board, receipts = semantic.roadmap(data['values'])
@@ -38,6 +39,7 @@ def test_actual_native_milestone_completion_and_stale_evidence():
     assert semantic.roadmap(data['values'])[0][0]['state'] == 'blocked'
 
 
+@pytest.mark.native
 def test_generated_prose_and_missing_proof_never_complete():
     data = model()
     data['values']['evidence'] = {}
@@ -45,6 +47,7 @@ def test_generated_prose_and_missing_proof_never_complete():
     assert semantic.roadmap(data['values'])[0][0]['state'] == 'unknown'
 
 
+@pytest.mark.native
 def test_repeated_native_interpretation_launches_no_subprocesses():
     data = model()
     first = semantic.roadmap(data['values'])[0]
@@ -63,6 +66,7 @@ def test_machine_and_ephemeral_views_share_canonical_values():
     assert view['source_identity'] == data['identity']
 
 
+@pytest.mark.native
 def test_failed_or_unknown_evidence_retains_identity():
     data = model()
     data['values']['evidence']['check']['verdict'] = 'unknown'
@@ -73,10 +77,27 @@ def test_failed_or_unknown_evidence_retains_identity():
     assert board[0]['evidence_identity'] == semantic.identity(data['values']['evidence']['check'])
 
 
+@pytest.mark.native
 def test_unattributed_or_tampered_verdict_never_completes():
     data = model()
     del data['values']['evidence']['check']['producer']
     assert semantic.roadmap(data['values'])[0][0]['state'] == 'unknown'
+
+
+def test_roadmap_passes_evidence_state_to_native_provider(monkeypatch):
+    data = model()
+    calls = []
+    receipt = {'schema_version': 'mncs.provider-execution-provenance/1'}
+
+    def native_state(function, arguments):
+        calls.append((function, arguments))
+        return 1, receipt
+
+    monkeypatch.setattr(semantic, 'native_state', native_state)
+    board, receipts = semantic.roadmap(data['values'])
+    assert calls == [('milestone', [1, 1, 1, 0])]
+    assert board[0]['state'] == 'complete'
+    assert receipts == [receipt]
 
 
 def test_verbatim_copy_round_trips_utf8():

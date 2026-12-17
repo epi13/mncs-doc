@@ -73,8 +73,13 @@ Known metadata gaps: [`docs/PRESSURES.md`](docs/PRESSURES.md).
 
 ```text
 python3 -m pip install pytest
-python3 -m pytest -q
+python3 -m pytest -q -m "not native"
 ```
 
 `MNCS_BIN` (or `mncs` on `PATH`) must point at the compiler binary;
-inventory-backed tests skip cleanly without it.
+inventory-backed tests skip cleanly without it. Native semantic-provider
+integration tests are marked `native` and require the full family checkout:
+Forge, Doctor, Commons, and a built `mncs-language` CLI with its embed
+library. Run them from that checkout with `MNCS_WORKSPACE_ROOT` and
+`MNCS_BIN` set. The standalone documentation CI runs the documentation and
+adapter unit tests without claiming the native runtime was verified.
