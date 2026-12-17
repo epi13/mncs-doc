@@ -72,7 +72,8 @@ Known metadata gaps: [`docs/PRESSURES.md`](docs/PRESSURES.md).
 ## Verification
 
 ```text
-python3 -m unittest discover -s tests
+python3 -m pip install pytest
+python3 -m pytest -q
 ```
 
 `MNCS_BIN` (or `mncs` on `PATH`) must point at the compiler binary;
