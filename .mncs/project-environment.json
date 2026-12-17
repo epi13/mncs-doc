@@ -1,0 +1,29 @@
+{
+  "name": "mncs-doc-development",
+  "working_checkout": "current",
+  "workspace_scope": {
+    "kind": "workspace",
+    "repositories": [
+      "mncs-doc",
+      "mncs-language",
+      "mncs-compiler",
+      "mncs-test",
+      "mncs-stdlib",
+      "mncs-forge",
+      "mncs-doctor",
+      "MNCS-Commons"
+    ]
+  },
+  "intent": {
+    "goal": "Maintain the MNCS documentation model, ambient projections, validation, examples, indexes, and cross-repository references.",
+    "repositories": ["mncs-doc"],
+    "constraints": [
+      "Treat language, compiler, test, standard-library, Forge, Doctor, and family facts as read-only owner data.",
+      "Preserve authored rationale and reconcile generated documentation only through declared projections.",
+      "Keep missing provider and verification evidence UNKNOWN."
+    ]
+  },
+  "verification": {
+    "max_executions": 1
+  }
+}
