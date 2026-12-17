@@ -20,6 +20,18 @@ ROUTES = ('human.repository-overview', 'human.roadmap', 'machine.project-view',
           'machine.verbatim-copy')
 
 
+def family_root():
+    """Resolve the selected family workspace from a checkout or worktree."""
+    configured = os.environ.get('MNCS_WORKSPACE_ROOT')
+    if configured:
+        return Path(configured).expanduser().resolve()
+    required = ('mncs-language', 'mncs-forge', 'mncs-doctor', 'MNCS-Commons')
+    for candidate in (ROOT.parent, *ROOT.parents):
+        if all((candidate / name).is_dir() for name in required):
+            return candidate.resolve()
+    return ROOT.parent.resolve()
+
+
 def identity(value):
     return 'sha256:' + hashlib.sha256(json.dumps(value, sort_keys=True,
         separators=(',', ':'), ensure_ascii=False).encode()).hexdigest()
@@ -27,9 +39,19 @@ def identity(value):
 
 def native_state(function, arguments):
     """Forge executes a Doc-owned pure artifact; Doctor admits its repair."""
+    family = family_root()
+    forge = Path(os.environ.get('MNCS_FORGE_REPO_ROOT', str(family / 'mncs-forge'))).expanduser()
+    forge_src = forge / 'src'
+    if str(forge_src) not in sys.path:
+        sys.path.insert(0, str(forge_src))
     from mncs_forge.provider_artifacts import ProviderArtifact
-    family = Path(os.environ.get('MNCS_WORKSPACE_ROOT', ROOT.parent))
-    roots = {name: family / name for name in ('mncs-doc', 'mncs-doctor', 'MNCS-Commons')}
+    roots = {
+        'mncs-doc': ROOT,
+        'mncs-doctor': Path(os.environ.get(
+            'MNCS_DOCTOR_REPO_ROOT', str(family / 'mncs-doctor'))).expanduser(),
+        'MNCS-Commons': Path(os.environ.get(
+            'MNCS_COMMONS_REPO_ROOT', str(family / 'MNCS-Commons'))).expanduser(),
+    }
     spec = json.loads((ROOT / '.mncs/semantic-artifact.json').read_text())
     compiler = Path(os.environ.get('MNCS_BIN', str(family / 'mncs-language/target/release/mncs')))
     cache = Path(os.environ.get('MNCS_PROVIDER_CACHE', str(Path.home() / '.cache/mncs-doc/semantic')))

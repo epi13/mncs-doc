@@ -106,6 +106,48 @@
             "repository": "mncs-language",
             "path": "target/release/mncs"
           },
+          "toolchains": {
+            "MNCS_COMPILER_CHECKOUT": {
+              "repository": "mncs-compiler",
+              "path": "."
+            },
+            "MNCS_COMPILER_PROBE": {
+              "repository": "mncs-compiler",
+              "path": ".bootstrap/target/release/mncs-compiler-stage0-probe"
+            },
+            "MNCS_VM_CHECKOUT": {
+              "repository": "mncs-vm",
+              "path": "."
+            },
+            "MNCS_VM_BIN": {
+              "repository": "mncs-vm",
+              "path": "target/debug/mncs-vm"
+            },
+            "MNCS_LANGUAGE_CHECKOUT": {
+              "repository": "mncs-language",
+              "path": "."
+            },
+            "MNCS_REFERENCE_BIN": {
+              "repository": "mncs-language",
+              "path": "target/release/mncs"
+            },
+            "MNCS_STDLIB_CHECKOUT": {
+              "repository": "mncs-stdlib",
+              "path": "."
+            },
+            "MNCS_FORGE_REPO_ROOT": {
+              "repository": "mncs-forge",
+              "path": "."
+            },
+            "MNCS_DOCTOR_REPO_ROOT": {
+              "repository": "mncs-doctor",
+              "path": "."
+            },
+            "MNCS_COMMONS_REPO_ROOT": {
+              "repository": "MNCS-Commons",
+              "path": "."
+            }
+          },
           "toolchain_env": "MNCS_BIN"
         }
       },
@@ -162,6 +204,48 @@
             "repository": "mncs-language",
             "path": "target/release/mncs"
           },
+          "toolchains": {
+            "MNCS_COMPILER_CHECKOUT": {
+              "repository": "mncs-compiler",
+              "path": "."
+            },
+            "MNCS_COMPILER_PROBE": {
+              "repository": "mncs-compiler",
+              "path": ".bootstrap/target/release/mncs-compiler-stage0-probe"
+            },
+            "MNCS_VM_CHECKOUT": {
+              "repository": "mncs-vm",
+              "path": "."
+            },
+            "MNCS_VM_BIN": {
+              "repository": "mncs-vm",
+              "path": "target/debug/mncs-vm"
+            },
+            "MNCS_LANGUAGE_CHECKOUT": {
+              "repository": "mncs-language",
+              "path": "."
+            },
+            "MNCS_REFERENCE_BIN": {
+              "repository": "mncs-language",
+              "path": "target/release/mncs"
+            },
+            "MNCS_STDLIB_CHECKOUT": {
+              "repository": "mncs-stdlib",
+              "path": "."
+            },
+            "MNCS_FORGE_REPO_ROOT": {
+              "repository": "mncs-forge",
+              "path": "."
+            },
+            "MNCS_DOCTOR_REPO_ROOT": {
+              "repository": "mncs-doctor",
+              "path": "."
+            },
+            "MNCS_COMMONS_REPO_ROOT": {
+              "repository": "MNCS-Commons",
+              "path": "."
+            }
+          },
           "toolchain_env": "MNCS_BIN"
         }
       }
@@ -194,6 +278,30 @@
           "op": "any"
         },
         "required": false
+      },
+      {
+        "contract": "mncs-forge.provider-artifact-execution",
+        "envelope": {
+          "op": "exact",
+          "version": "2"
+        },
+        "required": true
+      },
+      {
+        "contract": "mncs-doctor.provider-artifact-remediation",
+        "envelope": {
+          "op": "exact",
+          "version": "1"
+        },
+        "required": true
+      },
+      {
+        "contract": "mncs-commons.provider-provenance",
+        "envelope": {
+          "op": "exact",
+          "version": "1"
+        },
+        "required": true
       }
     ],
     "tests": [
