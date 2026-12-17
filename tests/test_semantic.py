@@ -1,13 +1,18 @@
 """Evidence-derived roadmap and shared ephemeral/file interpretation routes."""
 import json
+import os
 import sys
 from pathlib import Path
 from unittest.mock import patch
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / 'tools'), str(ROOT.parent / 'mncs-forge/src')]
+sys.path.insert(0, str(ROOT / 'tools'))
 import semantic
+FAMILY_ROOT = semantic.family_root()
+FORGE_ROOT = Path(os.environ.get(
+    'MNCS_FORGE_REPO_ROOT', str(FAMILY_ROOT / 'mncs-forge'))).expanduser()
+sys.path.insert(0, str(FORGE_ROOT / 'src'))
 
 
 def proof(declarations):
@@ -98,6 +103,25 @@ def test_roadmap_passes_evidence_state_to_native_provider(monkeypatch):
     assert calls == [('milestone', [1, 1, 1, 0])]
     assert board[0]['state'] == 'complete'
     assert receipts == [receipt]
+
+
+def test_family_root_finds_workspace_from_linked_worktree(tmp_path, monkeypatch):
+    family = tmp_path / 'Projects'
+    checkout = family / 'mncs-doc' / '.worktrees' / 'documentation-change'
+    checkout.mkdir(parents=True)
+    for name in ('mncs-language', 'mncs-forge', 'mncs-doctor', 'MNCS-Commons'):
+        (family / name).mkdir()
+    monkeypatch.setattr(semantic, 'ROOT', checkout)
+    monkeypatch.delenv('MNCS_WORKSPACE_ROOT', raising=False)
+    assert semantic.family_root() == family.resolve()
+
+
+def test_family_root_prefers_environment_binding(tmp_path, monkeypatch):
+    family = tmp_path / 'bound-workspace'
+    family.mkdir()
+    monkeypatch.setattr(semantic, 'ROOT', tmp_path / 'isolated-checkout')
+    monkeypatch.setenv('MNCS_WORKSPACE_ROOT', str(family))
+    assert semantic.family_root() == family.resolve()
 
 
 def test_verbatim_copy_round_trips_utf8():
