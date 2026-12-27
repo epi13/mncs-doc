@@ -1,0 +1,54 @@
+mncs 0.19;
+
+module mncs.doc.tests.semantic_projection;
+
+use mncs.test.assertions;
+use mncs.test.suite;
+use mncs.doc.semantic_projection.v1 as dproj;
+
+test incremental_invalidation_rights_atomic_and_write_map() -> (result: TestResult) {
+    let t_aff: dproj.ProjectionTarget = dproj.ProjectionTarget {
+        target_id: 1, format_kind: 2, dependency_mask: 1,
+        projected_epoch: 9, projected_digest: 111,
+        human_prose_outside_region: true, region_valid: true
+    };
+    let t_unaff: dproj.ProjectionTarget = dproj.ProjectionTarget {
+        target_id: 2, format_kind: 1, dependency_mask: 4,
+        projected_epoch: 10, projected_digest: 222,
+        human_prose_outside_region: true, region_valid: true
+    };
+    let t_ambig: dproj.ProjectionTarget = dproj.ProjectionTarget {
+        target_id: 3, format_kind: 1, dependency_mask: 1,
+        projected_epoch: 9, projected_digest: 111,
+        human_prose_outside_region: true, region_valid: false
+    };
+
+    let p_aff: dproj.RegenerationPlan = dproj.plan_incremental_regeneration(t_aff, 1, 10, 222);
+    let p_unaff: dproj.RegenerationPlan = dproj.plan_incremental_regeneration(t_unaff, 1, 10, 222);
+    let p_ambig: dproj.RegenerationPlan = dproj.plan_incremental_regeneration(t_ambig, 1, 10, 222);
+
+    let a_ro: dproj.ProjectionAuthDecision = dproj.authorize_projection_op(0, false, false);
+    let a_rep_no: dproj.ProjectionAuthDecision = dproj.authorize_projection_op(2, false, false);
+    let a_rep_ok: dproj.ProjectionAuthDecision = dproj.authorize_projection_op(2, true, false);
+    let a_src_blk: dproj.ProjectionAuthDecision = dproj.authorize_projection_op(3, true, false);
+
+    let r_ok: dproj.AtomicReplaceOutcome = dproj.verify_atomic_replacement(111, 222, true, true, true);
+    let r_int: dproj.AtomicReplaceOutcome = dproj.verify_atomic_replacement(222, 333, false, true, true);
+    let r_bad: dproj.AtomicReplaceOutcome = dproj.verify_atomic_replacement(222, 333, true, false, true);
+
+    let wm_gen: dproj.WriteSpanMapping = dproj.map_source_to_projection(10, 50, 100, true);
+    let wm_src: dproj.WriteSpanMapping = dproj.map_source_to_projection(10, 50, 100, false);
+
+    let ok1: bool = p_aff.needs_regen && p_aff.stale_by_dependency && p_aff.human_prose_preserved
+        && !p_unaff.needs_regen && p_ambig.refused_invalid_region && !p_ambig.needs_regen;
+    let ok2: bool = a_ro.admitted && !a_rep_no.admitted && a_rep_ok.admitted
+        && !a_src_blk.admitted && a_src_blk.implicit_source_mutation_blocked;
+    let ok3: bool = r_ok.replaced && r_ok.resulting_digest == 222
+        && !r_int.replaced && r_int.previous_preserved && r_int.partial_rejected && r_int.resulting_digest == 222
+        && !r_bad.replaced && r_bad.previous_preserved && r_bad.resulting_digest == 222;
+    let ok4: bool = wm_gen.read_only_generated && !wm_gen.editable_source && wm_gen.proj_end == 140
+        && wm_src.editable_source && !wm_src.read_only_generated;
+    let ok: bool = ok1 && ok2 && ok3 && ok4;
+
+    return from_assertion(equals_bool(true, ok, 99301));
+}

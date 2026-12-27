@@ -1,0 +1,143 @@
+mncs 0.19;
+
+// Canonical MNCS-native Document & Semantic Projection 11-Repository Orchestrator.
+//
+// Integrates mncs-doc with ALL 10 preceding Gen-10 native repositories:
+// - `MNCS-Commons`     (pressure lifecycle, consumer qualification, Agent Node boundary)
+// - `RAVEL`            (adaptive selection, negative knowledge, tool-call savings)
+// - `mncs-atlas`       (semantic journal, dashboard freshness, context capsule)
+// - `mncs-doctor`      (projection health diagnosis & verified repair)
+// - `mncs-debug`       (canonical VM execution & transition-digest inspection)
+// - `mncs-vm`          (direct MNCSVM01 bytecode execution)
+// - `mncs-environment` (Rights & Provenance preflight)
+// - `mncs-fabric`      (capability-aware placement for constrained ARM64 workers)
+// - `mncs-platform`    (capability contracts)
+// - `mncs-stdlib`      (SHA-256 content identity)
+//
+// Exposes:
+// - `parse_doc_command` (native CLI command parser)
+// - `doc_project_and_verify` (standalone native ELF entry point)
+module mncs.doc.orchestrator.v1;
+
+use mncs.doc.semantic_projection.v1 as dproj;
+use mncs.commons.orchestrator.v1 as corch;
+
+// CLI command codes:
+// 0=project, 1=verify, 2=freshness, 3=view, 4=region, 5=write-map, 6=status, 7=unknown
+record DocCommand {
+    code: u64,
+    valid: bool
+}
+
+record DocProjectionOutcome {
+    affected_regen_needed: bool,
+    unaffected_regen_skipped: bool,
+    human_prose_preserved: bool,
+    implicit_source_mutation_blocked: bool,
+    atomic_replace_succeeded: bool,
+    interrupted_write_recovered: bool,
+    write_map_readonly_generated: bool,
+    commons_pressure_stage_final: u64,
+    ravel_tool_calls_saved: u64,
+    doctor_repair_verified: bool,
+    worker_admitted: bool,
+    resulting_projection_digest: u64,
+    debug_transition_digest: u64
+}
+
+fn parse_doc_command(cmd: [byte; up_to 32]) -> (result: DocCommand) {
+    let w_prj: [byte; up_to 32] = [112, 114, 111, 106, 101, 99, 116];
+    let w_ver: [byte; up_to 32] = [118, 101, 114, 105, 102, 121];
+    let w_fr: [byte; up_to 32] = [102, 114, 101, 115, 104, 110, 101, 115, 115];
+    let w_vw: [byte; up_to 32] = [118, 105, 101, 119];
+    let w_rg: [byte; up_to 32] = [114, 101, 103, 105, 111, 110];
+    let w_wm: [byte; up_to 32] = [119, 114, 105, 116, 101, 45, 109, 97, 112];
+    let w_st: [byte; up_to 32] = [115, 116, 97, 116, 117, 115];
+    if cmd == w_prj { return DocCommand { code: 0, valid: true }; }
+    if cmd == w_ver { return DocCommand { code: 1, valid: true }; }
+    if cmd == w_fr { return DocCommand { code: 2, valid: true }; }
+    if cmd == w_vw { return DocCommand { code: 3, valid: true }; }
+    if cmd == w_rg { return DocCommand { code: 4, valid: true }; }
+    if cmd == w_wm { return DocCommand { code: 5, valid: true }; }
+    if cmd == w_st { return DocCommand { code: 6, valid: true }; }
+    return DocCommand { code: 7, valid: false };
+}
+
+// Standalone native ELF entry point (13 params <= 16 Gen-10 parser limit).
+// Runs a complete 11-repository semantic projection & verification cycle:
+// 1. Runs 10-repository Commons coordination cycle (RAVEL + Atlas + Doctor + Debug + VM + Env + Fabric + Stdlib).
+// 2. Plans selective incremental regeneration for an affected `.mncs/project-view.json` target (dep bit 1)
+//    and an unaffected unrelated documentation target (dep bit 4) under changed_mask=1.
+// 3. Enforces Rights & Provenance (blocks implicit source mutation, admits authorized projection replacement).
+// 4. Verifies atomic temp-validate-replace AND interrupted-write recovery (preserving previous valid projection).
+// 5. Produces deterministic `mncs-write` source-to-projection mapping for generated region.
+fn doc_project_and_verify(
+    compiler_gen: u64,
+    epoch: u64,
+    pressure_id: u64,
+    image: [byte; up_to 4096],
+    callable_hash: u64,
+    arg0: u64,
+    arg1: u64,
+    worker_presence: u64,
+    worker_caps: u64,
+    worker_mem_mib: u64,
+    requested_budget: u64,
+    remaining_budget: u64,
+    transfer_passed: bool
+) -> (result: DocProjectionOutcome) {
+    // 1. Run 10-repository Commons coordination cycle.
+    let com: corch.CommonsCycleOutcome = corch.commons_coordinate_cycle(
+        compiler_gen, epoch, pressure_id, image, callable_hash, arg0, arg1,
+        worker_presence, worker_caps, worker_mem_mib, requested_budget, remaining_budget, transfer_passed
+    );
+
+    // 2. Selective semantic invalidation: dep bit 1 affected, dep bit 4 unaffected.
+    let t_affected: dproj.ProjectionTarget = dproj.ProjectionTarget {
+        target_id: 1, format_kind: 2, dependency_mask: 1,
+        projected_epoch: epoch -% 1, projected_digest: 1000,
+        human_prose_outside_region: true, region_valid: true
+    };
+    let t_unaffected: dproj.ProjectionTarget = dproj.ProjectionTarget {
+        target_id: 2, format_kind: 1, dependency_mask: 4,
+        projected_epoch: epoch, projected_digest: com.debug_transition_digest,
+        human_prose_outside_region: true, region_valid: true
+    };
+    let p_aff: dproj.RegenerationPlan = dproj.plan_incremental_regeneration(
+        t_affected, 1, epoch, com.debug_transition_digest
+    );
+    let p_unaff: dproj.RegenerationPlan = dproj.plan_incremental_regeneration(
+        t_unaffected, 1, epoch, com.debug_transition_digest
+    );
+
+    // 3. Rights & Provenance separation.
+    let auth_src: dproj.ProjectionAuthDecision = dproj.authorize_projection_op(3, true, false);
+    let auth_rep: dproj.ProjectionAuthDecision = dproj.authorize_projection_op(2, true, false);
+
+    // 4. Atomic replacement & interrupted-write recovery.
+    let rep_ok: dproj.AtomicReplaceOutcome = dproj.verify_atomic_replacement(
+        1000, com.debug_transition_digest, true, com.doctor_repair_verified, auth_rep.admitted
+    );
+    let rep_int: dproj.AtomicReplaceOutcome = dproj.verify_atomic_replacement(
+        rep_ok.resulting_digest, 999999, false, false, auth_rep.admitted
+    );
+
+    // 5. `mncs-write` source-to-projection mapping for generated region.
+    let wm: dproj.WriteSpanMapping = dproj.map_source_to_projection(10, 90, 200, true);
+
+    return DocProjectionOutcome {
+        affected_regen_needed: p_aff.needs_regen,
+        unaffected_regen_skipped: !p_unaff.needs_regen,
+        human_prose_preserved: p_aff.human_prose_preserved,
+        implicit_source_mutation_blocked: auth_src.implicit_source_mutation_blocked,
+        atomic_replace_succeeded: rep_ok.replaced,
+        interrupted_write_recovered: rep_int.previous_preserved && rep_int.partial_rejected && rep_int.resulting_digest == rep_ok.resulting_digest,
+        write_map_readonly_generated: wm.read_only_generated && !wm.editable_source,
+        commons_pressure_stage_final: com.pressure_stage_final,
+        ravel_tool_calls_saved: com.ravel_tool_calls_saved,
+        doctor_repair_verified: com.doctor_repair_verified,
+        worker_admitted: com.worker_admitted,
+        resulting_projection_digest: rep_int.resulting_digest,
+        debug_transition_digest: com.debug_transition_digest
+    };
+}

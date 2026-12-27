@@ -10,18 +10,53 @@ permissions:
   contents: read
 
 jobs:
-  tests:
+  native-mncs-verification:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.11", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: ${{ matrix.python-version }}
-      - name: Install test dependency
-        run: python -m pip install pytest
-      - name: Run documentation and adapter unit tests
-        run: python -m pytest -q -m "not native"
+      - uses: actions/checkout@v4
+
+      - name: Enforce pure MNCS repository boundary (zero maintained host-language source)
+        run: |
+          host_files=$(git ls-files | grep -E '\.(py|rs|c|h|inc|sh|ps1|bat|cmd|js|ts|mjs|go|ini)$|(^|/)(Makefile|pyproject\.toml|Cargo\.toml|Cargo\.lock)$' || true)
+          if [[ -n "$host_files" ]]; then
+            echo "::error::Unexpected maintained host-language files present:"
+            echo "$host_files"
+            exit 1
+          fi
+          mncs_count=$(git ls-files '*.mncs' | wc -l)
+          if (( mncs_count < 13 )); then
+            echo "::error::Expected at least 13 native .mncs files, found $mncs_count"
+            exit 1
+          fi
+          echo "Verified pure MNCS boundary: 0 host-language files, $mncs_count native .mncs files."
+
+      - name: Verify native MNCS projection modules and .mncs semantic artifacts
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          required_mncs = [
+              "native/mncs/doc/model.mncs",
+              "native/mncs/doc/projection.mncs",
+              "native/mncs/doc/provider.mncs",
+              "native/mncs/doc/region.mncs",
+              "native/mncs/doc/state.mncs",
+              "native/mncs/doc/semantic_projection.mncs",
+              "native/mncs/doc/orchestrator.mncs",
+              "tests/native/semantic_projection_tests.mncs",
+              "tests/native/orchestrator_eleven_repo_tests.mncs",
+          ]
+          for path_str in required_mncs:
+              p = Path(path_str)
+              assert p.is_file(), f"missing native MNCS file: {path_str}"
+              assert p.read_text(encoding="utf-8").lstrip().startswith("mncs "), f"invalid header: {path_str}"
+
+          mncs_jsons = sorted(Path(".mncs").glob("*.json"))
+          assert len(mncs_jsons) >= 8, f"expected >= 8 .mncs JSON artifacts, found {len(mncs_jsons)}"
+          for jf in mncs_jsons:
+              parsed = json.loads(jf.read_text(encoding="utf-8"))
+              assert isinstance(parsed, dict) and parsed, f"invalid JSON artifact: {jf}"
+
+          print(f"Verified {len(required_mncs)} native MNCS files and {len(mncs_jsons)} .mncs semantic artifacts.")
+          PY

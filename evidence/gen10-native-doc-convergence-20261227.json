@@ -1,0 +1,105 @@
+{
+  "schema_version": "mncs.doc.convergence-evidence/1",
+  "campaign": "gen10-native-doc-20261227",
+  "repository": "epi13/mncs-doc",
+  "base_commit": "5564d00",
+  "host_language_retirement": {
+    "retired_files": 10,
+    "retired_lines": 3126,
+    "remaining_host_files": 0,
+    "preserved_mncs_json_artifacts": 8
+  },
+  "native_mncs_inventory": {
+    "mncs_files": 13,
+    "preserved_existing_mncs_files": 9,
+    "new_gen10_files": [
+      "native/mncs/doc/semantic_projection.mncs",
+      "native/mncs/doc/orchestrator.mncs",
+      "tests/native/semantic_projection_tests.mncs",
+      "tests/native/orchestrator_eleven_repo_tests.mncs"
+    ]
+  },
+  "verification": {
+    "suites_passed": 3,
+    "suites_total": 3,
+    "tests_passed": 9,
+    "tests_total": 9,
+    "suites": [
+      {
+        "suite": "native/mncs/doc/projection.mncs",
+        "runner": "mncs-gen10 test",
+        "tests": 7,
+        "verdict": "PASS"
+      },
+      {
+        "suite": "tests/native/semantic_projection_tests.mncs",
+        "runner": "mncs-gen10 test",
+        "tests": 1,
+        "verdict": "PASS"
+      },
+      {
+        "suite": "tests/native/orchestrator_eleven_repo_tests.mncs",
+        "runner": "Gen-10 11-repository VM",
+        "tests": 1,
+        "verdict": "PASS",
+        "steps": 357526
+      }
+    ]
+  },
+  "standalone_elf": {
+    "entry": "mncs:0.2:function:mncs.doc.orchestrator.v1::doc_project_and_verify",
+    "vm_artifact_id": "sha256:4715eb2a03010cc4fc70eabf68d6176b682043334b9d00922b6180f1a46a1963",
+    "vm_build_seconds": 13.838,
+    "c11_gcc_seconds": 51.141,
+    "elf_bytes": 717632,
+    "peak_rss_kib": 4444,
+    "zero_toolchain_avg_ms": 1.55,
+    "zero_toolchain_calls_per_sec": 644.5,
+    "debug_transition_digest": 2526640510994631183
+  },
+  "live_worker_qualification": [
+    {
+      "target": "alpine-musl-x86_64",
+      "worker_id": "collamore02-alpine",
+      "outcome": "PASS",
+      "exit_code": 0,
+      "receipt_identity": "a66038e436c2f1d5f1a28edd5f9e2fccbf86f646aab81ac27c87c55c7af83863",
+      "end_to_end_ms": 59941.6,
+      "retained_stdout_bytes": 98,
+      "execution_phase_env": "PATH=/nonexistent"
+    },
+    {
+      "target": "freebsd-amd64",
+      "worker_id": "worker-04",
+      "outcome": "PASS",
+      "exit_code": 0,
+      "receipt_identity": "d29dc4942d146633d82acefd9f57c54227d3da0d610c38c0523a51c5af788c7c",
+      "end_to_end_ms": 39958.8,
+      "retained_stdout_bytes": 98,
+      "execution_phase_env": "PATH=/nonexistent"
+    },
+    {
+      "target": "raspberry-pi-zero-2w-arm64",
+      "worker_id": "raspberry-pi",
+      "artifact": "compact-verify-atomic-replacement",
+      "vm_artifact_id": "sha256:7d59a86e44ee9fb2fd9f97d51d8084bc66141d6ca76caf3cc8834a40cdc375de",
+      "c11_source_bytes": 9110,
+      "outcome": "PASS",
+      "exit_code": 0,
+      "receipt_identity": "1d9f36fa809f8c313520a819cc2102695770a3c572acd60d186b394b6d12ba72",
+      "end_to_end_ms": 8484.4,
+      "retained_stdout_bytes": 108,
+      "execution_phase_env": "PATH=/nonexistent"
+    }
+  ],
+  "external_blockers": [
+    {
+      "surface": ["mncs-language", "mncs-compiler", "mncs-platform"],
+      "summary": "Actual filesystem reads/writes and atomic replacement of .mncs/project-view.json and rendered documentation remain gated on native durable file I/O, atomic replace, and directory discovery capability bindings."
+    },
+    {
+      "surface": ["mncs-compiler"],
+      "summary": "Standalone ELF construction remains transitional via C11 emission + GCC/Clang pending direct native machine-code emission."
+    }
+  ]
+}

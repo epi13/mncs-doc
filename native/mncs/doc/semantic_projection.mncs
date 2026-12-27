@@ -1,0 +1,193 @@
+mncs 0.19;
+
+// Canonical MNCS-native Semantic Document & Multi-Projection Core.
+//
+// Expresses mncs-doc's authoritative semantic relationships natively:
+// - Strictly separates authoritative semantic sources, derived projections
+//   (human-readable docs, machine-readable `.mncs/project-view.json`,
+//   agent context), human-authored prose, and model interpretations.
+// - Enforces selective semantic invalidation & incremental regeneration
+//   (never regenerating unaffected projections).
+// - Enforces Rights & Provenance separation: generating a projection NEVER
+//   implicitly authorizes mutating its authoritative semantic source.
+// - Verifies atomic temp-validate-replace lifecycle and interrupted-write
+//   recovery without corrupting the previous valid projection.
+// - Provides deterministic source-to-projection span mapping foundations
+//   for future `mncs-write` integration (editable source vs. read-only view).
+module mncs.doc.semantic_projection.v1;
+
+// Projection format kinds:
+// 1=HumanMarkdown, 2=MachineProjectView, 3=AgentContextCapsule
+//
+// Operation classes (Rights & Provenance):
+// 0=ReadOnlyInspect, 1=GenerateProjection, 2=ReplaceProjection, 3=MutateAuthoritativeSource
+
+record ProjectionTarget {
+    target_id: u64,
+    format_kind: u64,
+    dependency_mask: u64,
+    projected_epoch: u64,
+    projected_digest: u64,
+    human_prose_outside_region: bool,
+    region_valid: bool
+}
+
+record RegenerationPlan {
+    needs_regen: bool,
+    stale_by_dependency: bool,
+    stale_by_epoch_or_digest: bool,
+    human_prose_preserved: bool,
+    refused_invalid_region: bool
+}
+
+record ProjectionAuthDecision {
+    admitted: bool,
+    implicit_source_mutation_blocked: bool,
+    reason_code: u64
+}
+
+record AtomicReplaceOutcome {
+    replaced: bool,
+    previous_preserved: bool,
+    partial_rejected: bool,
+    resulting_digest: u64
+}
+
+record WriteSpanMapping {
+    source_start: u64,
+    source_end: u64,
+    proj_start: u64,
+    proj_end: u64,
+    editable_source: bool,
+    read_only_generated: bool
+}
+
+// Selective semantic invalidation & incremental regeneration planner.
+// Only marks a projection for regeneration when:
+// - its dependency_mask intersects changed_mask, OR
+// - its projected_epoch < source_epoch, OR
+// - its projected_digest != source_digest.
+// Never admits regeneration over an invalid/ambiguous region (preserving human prose).
+fn plan_incremental_regeneration(
+    target: ProjectionTarget,
+    changed_mask: u64,
+    source_epoch: u64,
+    source_digest: u64
+) -> (result: RegenerationPlan) {
+    if !target.region_valid {
+        return RegenerationPlan {
+            needs_regen: false,
+            stale_by_dependency: false,
+            stale_by_epoch_or_digest: false,
+            human_prose_preserved: target.human_prose_outside_region,
+            refused_invalid_region: true
+        };
+    }
+    let dep_hit: bool = (target.dependency_mask & changed_mask) != 0;
+    let epoch_or_dig: bool = target.projected_epoch < source_epoch || target.projected_digest != source_digest;
+    let regen: bool = dep_hit || epoch_or_dig;
+    return RegenerationPlan {
+        needs_regen: regen,
+        stale_by_dependency: dep_hit,
+        stale_by_epoch_or_digest: epoch_or_dig,
+        human_prose_preserved: target.human_prose_outside_region,
+        refused_invalid_region: false
+    };
+}
+
+// Rights & Provenance boundary for projection operations:
+// - op 0 (ReadOnlyInspect) & op 1 (GenerateProjection): always admitted for read-capable callers.
+// - op 2 (ReplaceProjection): requires `has_projection_write_right`.
+// - op 3 (MutateAuthoritativeSource): NEVER authorized via projection pipeline
+//   (`implicit_source_mutation_blocked = true` unless explicit `has_source_write_right`).
+fn authorize_projection_op(
+    op_class: u64,
+    has_projection_write_right: bool,
+    has_source_write_right: bool
+) -> (result: ProjectionAuthDecision) {
+    if op_class <= 1 {
+        return ProjectionAuthDecision {
+            admitted: true,
+            implicit_source_mutation_blocked: false,
+            reason_code: 0
+        };
+    }
+    if op_class == 2 {
+        if !has_projection_write_right {
+            return ProjectionAuthDecision {
+                admitted: false,
+                implicit_source_mutation_blocked: false,
+                reason_code: 1
+            };
+        }
+        return ProjectionAuthDecision {
+            admitted: true,
+            implicit_source_mutation_blocked: false,
+            reason_code: 0
+        };
+    }
+    if !has_source_write_right {
+        return ProjectionAuthDecision {
+            admitted: false,
+            implicit_source_mutation_blocked: true,
+            reason_code: 2
+        };
+    }
+    return ProjectionAuthDecision {
+        admitted: true,
+        implicit_source_mutation_blocked: false,
+        reason_code: 0
+    };
+}
+
+// Atomic temp-validate-replace verification & interrupted-write recovery.
+// If write was interrupted (`temp_committed == false`) or post-write validation
+// failed (`artifact_validated == false`), rejects the partial artifact and
+// preserves `previous_digest` untouched.
+fn verify_atomic_replacement(
+    previous_digest: u64,
+    candidate_digest: u64,
+    temp_committed: bool,
+    artifact_validated: bool,
+    authorized: bool
+) -> (result: AtomicReplaceOutcome) {
+    if !authorized || !temp_committed || !artifact_validated || candidate_digest == 0 {
+        return AtomicReplaceOutcome {
+            replaced: false,
+            previous_preserved: true,
+            partial_rejected: true,
+            resulting_digest: previous_digest
+        };
+    }
+    return AtomicReplaceOutcome {
+        replaced: true,
+        previous_preserved: false,
+        partial_rejected: false,
+        resulting_digest: candidate_digest
+    };
+}
+
+fn span_length(start: u64, end: u64) -> (result: u64) {
+    if end >= start { return end -% start; }
+    return 0;
+}
+
+// Foundation for `mncs-write`: maps an authoritative semantic source span to
+// its derived projection span, explicitly tagging whether the target span is
+// an editable authoritative source or a read-only generated projection.
+fn map_source_to_projection(
+    source_start: u64,
+    source_end: u64,
+    proj_offset: u64,
+    is_generated_region: bool
+) -> (result: WriteSpanMapping) {
+    let span_len: u64 = span_length(source_start, source_end);
+    return WriteSpanMapping {
+        source_start: source_start,
+        source_end: source_end,
+        proj_start: proj_offset,
+        proj_end: proj_offset +% span_len,
+        editable_source: !is_generated_region,
+        read_only_generated: is_generated_region
+    };
+}
