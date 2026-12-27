@@ -1,0 +1,792 @@
+mncs 0.19;
+
+// Authoritative live native projection engine for `mncs-doc`.
+//
+// Constructs, verifies, selectively invalidates, and durably publishes:
+// 1. Authoritative `mncs.project-view/1` JSON (`project-view.json`) with real
+//    SHA-256 `source_identity` derived from `project.json` on disk (never a
+//    hardcoded freshness claim).
+// 2. Human+generated mixed `README.md` regions delimited by
+//    `<!-- MNCS:generated:begin -->` and `<!-- MNCS:generated:end -->`,
+//    governed by `mncs.doc.region` and `mncs.doc.projection.v1`, preserving
+//    every human-authored byte outside the markers.
+// 3. Selective invalidation across independent projections (`project-view.json`
+//    vs `rfc-index.generated.md`), avoiding writes to unaffected artifacts.
+// 4. Functional structure-verdict provider invocation and post-repair
+//    verification via `mncs.std.process.v1`.
+module mncs.doc.live_engine.v1;
+
+use mncs.std.sha256.v1 as sha256;
+use mncs.std.hex.v1 as hex;
+use mncs.std.process.v1 as proc;
+use mncs.doc.live_io.v1 as fsd;
+
+use mncs.doc.region as region;
+use mncs.doc.projection.v1 as proj_admit;
+
+record ProjectViewOpReceipt {
+    status: u64, // 0=Ok, 1=MissingSource, 2=InvalidSource, 3=WriteFailed, 4=VerifyFailed
+    source_bytes: u64,
+    projection_bytes: u64,
+    sync_barriers: u64,
+    source_sha256: [byte; 32],
+    projection_sha256: [byte; 32],
+    verified_source_identity: bool
+}
+
+record ReadmeRegionOpReceipt {
+    status: u64, // 0=Ok, 1=MissingSource, 2=MissingReadme, 3=RegionRejected, 4=WriteFailed
+    region_status: u64,
+    admit_reason: u64,
+    prefix_bytes: u64,
+    suffix_bytes: u64,
+    final_bytes: u64,
+    sync_barriers: u64
+}
+
+record SelectiveRegenReceipt {
+    view_regenerated: bool,
+    rfc_regenerated: bool,
+    avoided_regenerations: u64,
+    sync_barriers: u64,
+    view_verdict_after: u64,
+    rfc_verdict_after: u64
+}
+
+record DoctorProviderRepairReceipt {
+    before_verdict: u64,
+    after_verdict: u64,
+    provider_invoked_before: bool,
+    provider_invoked_after: bool,
+    repaired: bool,
+    sync_barriers: u64
+}
+
+// --- Canonical filenames ---
+
+fn name_project_json() -> (result: [byte; up_to 64]) {
+    // "project.json"
+    return [112, 114, 111, 106, 101, 99, 116, 46, 106, 115, 111, 110];
+}
+
+fn name_project_view() -> (result: [byte; up_to 64]) {
+    // "project-view.json"
+    return [112, 114, 111, 106, 101, 99, 116, 45, 118, 105, 101, 119, 46, 106, 115, 111, 110];
+}
+
+fn name_project_view_tmp() -> (result: [byte; up_to 64]) {
+    // "project-view.json.tmp"
+    return [112, 114, 111, 106, 101, 99, 116, 45, 118, 105, 101, 119, 46, 106, 115, 111, 110, 46, 116, 109, 112];
+}
+
+fn name_readme() -> (result: [byte; up_to 64]) {
+    // "README.md"
+    return [82, 69, 65, 68, 77, 69, 46, 109, 100];
+}
+
+fn name_readme_tmp() -> (result: [byte; up_to 64]) {
+    // "README.md.tmp"
+    return [82, 69, 65, 68, 77, 69, 46, 109, 100, 46, 116, 109, 112];
+}
+
+fn name_rfc_source() -> (result: [byte; up_to 64]) {
+    // "rfc-source.json"
+    return [114, 102, 99, 45, 115, 111, 117, 114, 99, 101, 46, 106, 115, 111, 110];
+}
+
+fn name_rfc_index() -> (result: [byte; up_to 64]) {
+    // "rfc-index.generated.md"
+    return [114, 102, 99, 45, 105, 110, 100, 101, 120, 46, 103, 101, 110, 101, 114, 97, 116, 101, 100, 46, 109, 100];
+}
+
+fn name_rfc_index_tmp() -> (result: [byte; up_to 64]) {
+    // "rfc-index.generated.md.tmp"
+    return [114, 102, 99, 45, 105, 110, 100, 101, 120, 46, 103, 101, 110, 101, 114, 97, 116, 101, 100, 46, 109, 100, 46, 116, 109, 112];
+}
+
+// --- Pure byte & digest utilities ---
+
+fn digest_to_hex64(d: [byte; 32]) -> (result: [byte; 64]) {
+    iterate i up_to 32 carrying out: [byte; 64] = [0; 64] {
+        let b: u64 = d[i] as u64;
+        let out1: [byte; 64] = replace(out, i *% 2, hex.encode_nibble((b >> 4) & 15));
+        next out = replace(out1, (i *% 2) +% 1, hex.encode_nibble(b & 15));
+    }
+    return out;
+}
+
+fn bytes32_eq(a: [byte; 32], b: [byte; 32]) -> (result: bool) {
+    iterate i up_to 32 carrying ok: bool = true {
+        next ok = select(a[i] == b[i], ok, false);
+    }
+    return ok;
+}
+
+fn match_sub_at_safe(hay: [byte; up_to 1024], pos: u64, needle: [byte; up_to 128], j: u64) -> (result: bool) {
+    if j >= needle.len {
+        return true;
+    }
+    if pos + j >= hay.len {
+        return false;
+    }
+    return hay[pos + j] == needle[j];
+}
+
+fn contains_at(hay: [byte; up_to 1024], pos: u64, needle: [byte; up_to 128]) -> (result: bool) {
+    if needle.len == 0 || pos + needle.len > hay.len {
+        return false;
+    }
+    iterate j up_to 128 carrying ok: bool = true {
+        let m: bool = match_sub_at_safe(hay, pos, needle, j);
+        next ok = select(m, ok, false);
+    }
+    return ok;
+}
+
+fn find_first_sub(hay: [byte; up_to 1024], needle: [byte; up_to 128]) -> (result: u64) {
+    iterate i up_to 1024 carrying found: u64 = 2048 {
+        let m: bool = contains_at(hay, i, needle);
+        let pick: bool = found == 2048 && m;
+        next found = select(pick, i, found);
+    }
+    return found;
+}
+
+fn count_sub(hay: [byte; up_to 1024], needle: [byte; up_to 128]) -> (result: u64) {
+    iterate i up_to 1024 carrying c: u64 = 0 {
+        let m: bool = contains_at(hay, i, needle);
+        next c = select(m, c + 1, c);
+    }
+    return c;
+}
+
+// --- Streaming SHA-256 & multi-chunk filesystem I/O (up to 4096 B hash, 1024 B buffer) ---
+
+fn hash_chunk_step(idx: u64, off: u64, total_sz: u64, st: sha256.DigestState, k: [u32; 64]) -> (result: sha256.DigestState)
+    capability fs_root
+    effect fs_read authorized_by fs_root
+{
+    if off >= total_sz {
+        return st;
+    }
+    let chunk: [byte; up_to 64] = fs_read_bytes_at(idx, off, 64);
+    if chunk.len == 0 {
+        return st;
+    }
+    return sha256.update(st, chunk, chunk.len, k);
+}
+
+fn valid_source(idx: u64) -> (result: bool)
+    capability fs_root
+    effect fs_list authorized_by fs_root
+{
+    if idx >= 1024 { return false; }
+    return fs_entry_kind_at(idx) == 0 && fs_entry_size_at(idx) > 0 && fs_entry_size_at(idx) <= 16384;
+}
+
+fn fs_sha256_file(idx: u64) -> (result: [byte; 32])
+    capability fs_root
+    effect fs_list authorized_by fs_root
+    effect fs_read authorized_by fs_root
+{
+    let sz: u64 = fs_entry_size_at(idx);
+    let k: [u32; 64] = sha256.standard_round_constants();
+    // Up to 256 * 64 = 16,384 bytes (handles full authoritative .mncs/project.json unmodified!)
+    iterate c up_to 256 carrying st: sha256.DigestState = sha256.init() {
+        next st = hash_chunk_step(idx, c * 64, sz, st, k);
+    }
+    return sha256.finalize(st, k);
+}
+
+fn append_to_1024(dst: [byte; up_to 1024], src: [byte; up_to 64]) -> (result: [byte; up_to 1024]) {
+    let base: u64 = dst.len;
+    let total: u64 = select(base + src.len <= 1024, base + src.len, 1024);
+    // Copy dst + src into fixed [byte; 1024] then slice via copy_span
+    let buf0: [byte; 1024] = [0; 1024];
+    let buf1: [byte; 1024] = copy_span(buf0, 0, dst, 0, base);
+    let take: u64 = total - base;
+    let buf2: [byte; 1024] = copy_span(buf1, base, src, 0, take);
+    return buf2[0..total];
+}
+
+fn read_chunk_into_1024(idx: u64, off: u64, sz: u64, acc: [byte; up_to 1024]) -> (result: [byte; up_to 1024])
+    capability fs_root
+    effect fs_read authorized_by fs_root
+{
+    if off >= sz || acc.len >= 1024 {
+        return acc;
+    }
+    let chunk: [byte; up_to 64] = fs_read_bytes_at(idx, off, 64);
+    if chunk.len == 0 {
+        return acc;
+    }
+    return append_to_1024(acc, chunk);
+}
+
+fn fs_read_file_1024(target: [byte; up_to 64]) -> (result: [byte; up_to 1024])
+    capability fs_root
+    effect fs_list authorized_by fs_root
+    effect fs_read authorized_by fs_root
+{
+    let idx: u64 = fsd.fs_find_entry(target);
+    if idx >= 1024 {
+        return [];
+    }
+    if fs_entry_kind_at(idx) != 0 {
+        return [];
+    }
+    let sz: u64 = fs_entry_size_at(idx);
+    if sz > 1024 { return []; }
+    iterate c up_to 16 carrying acc: [byte; up_to 1024] = [] {
+        next acc = read_chunk_into_1024(idx, c * 64, sz, acc);
+    }
+    return acc;
+}
+
+fn write_append_chunk_step(tmp_name: [byte; up_to 64], data: [byte; up_to 1024], off: u64) -> (result: u64)
+    capability fs_root
+    effect fs_list authorized_by fs_root
+    effect fs_write authorized_by fs_root
+{
+    if off >= data.len {
+        return 0;
+    }
+    let rem: u64 = data.len - off;
+    let take: u64 = select(rem > 64, 64, rem);
+    let end: u64 = off + take;
+    let slice: [byte; up_to 64] = data[off..end];
+    let idx: u64 = fsd.fs_find_entry(tmp_name);
+    if idx >= 1024 {
+        return 0;
+    }
+    return fs_append_bytes_at(idx, slice);
+}
+
+fn fs_durable_write_1024(
+    target_name: [byte; up_to 64],
+    tmp_name: [byte; up_to 64],
+    data: [byte; up_to 1024]
+) -> (result: fsd.DurableOpReceipt)
+    capability fs_root
+    effect fs_list authorized_by fs_root
+    effect fs_read authorized_by fs_root
+    effect fs_write authorized_by fs_root
+{
+    let pre_gen: u64 = fs_generation();
+    if data.len == 0 || fsd.fs_find_entry(tmp_name) < 1024 {
+        return fsd.DurableOpReceipt {
+            status: 4, pre_generation: pre_gen, post_generation: pre_gen,
+            entry_index: 1024, bytes_written: 0, sync_barriers: 0, verified_readback: false
+        };
+    }
+    let first_len: u64 = select(data.len > 64, 64, data.len);
+    let first_chunk: [byte; up_to 64] = data[0..first_len];
+    let _tmp0: u64 = fs_create_file(tmp_name, first_chunk);
+
+    // Append remaining 64-byte chunks (chunks 1..15)
+    iterate c up_to 15 carrying written: u64 = first_len {
+        let w: u64 = write_append_chunk_step(tmp_name, data, (c + 1) * 64);
+        next written = written + w;
+    }
+
+    let tmp_idx: u64 = fsd.fs_find_entry(tmp_name);
+    let sync1: u64 = fs_sync_at(tmp_idx);
+    let final_idx: u64 = fs_rename_at(tmp_idx, target_name);
+    let sync2: u64 = fs_sync_at(final_idx);
+    let final_sz: u64 = fs_entry_size_at(final_idx);
+    let post_gen: u64 = fs_generation();
+    let ok: bool = written == data.len && final_sz == data.len && same_projection(data, fs_read_file_1024(target_name));
+    return fsd.DurableOpReceipt {
+        status: select(ok, 0, 5),
+        pre_generation: pre_gen,
+        post_generation: post_gen,
+        entry_index: final_idx,
+        bytes_written: final_sz,
+        sync_barriers: sync1 + sync2,
+        verified_readback: ok
+    };
+}
+
+// --- Scenario A: Authoritative `mncs.project-view/1` Construction & Verification ---
+
+fn pv_prefix_bytes() -> (result: [byte; up_to 256]) {
+    // {"schema_version":"mncs.project-view/1","repository":"mncs-doc","source_identity":"sha256:
+    return [
+        123, 34, 115, 99, 104, 101, 109, 97, 95, 118, 101, 114, 115, 105, 111, 110, 34, 58,
+        34, 109, 110, 99, 115, 46, 112, 114, 111, 106, 101, 99, 116, 45, 118, 105, 101, 119, 47, 49, 34, 44,
+        34, 114, 101, 112, 111, 115, 105, 116, 111, 114, 121, 34, 58, 34, 109, 110, 99, 115, 45, 100, 111, 99, 34, 44,
+        34, 115, 111, 117, 114, 99, 101, 95, 105, 100, 101, 110, 116, 105, 116, 121, 34, 58, 34, 115, 104, 97, 50, 53, 54, 58
+    ];
+}
+
+fn pv_suffix_bytes() -> (result: [byte; up_to 512]) {
+    // ","purpose":"mncs-doc native semantic projection engine","entry":[],"capabilities":[{"contract":"documentation-projection","invocation":{"kind":"mncs-run-app","path":"apps/mncs-doc-live.json"},"version":"1"}],"dependencies":[{"contract":"mncs.compiler.declaration-inventory","required":true}],"structure":{"layout":"mncs.repository-layout/1","surfaces":[{"path":"native/","artifact_class":"authoritative"},{"path":"README.md","artifact_class":"mixed"},{"path":"project-view.json","artifact_class":"derived"}]}}
+    return [
+        34, 44, 34, 112, 117, 114, 112, 111, 115, 101, 34, 58, 34,
+        109, 110, 99, 115, 45, 100, 111, 99, 32, 110, 97, 116, 105, 118, 101, 32,
+        115, 101, 109, 97, 110, 116, 105, 99, 32, 112, 114, 111, 106, 101, 99, 116, 105, 111, 110, 32,
+        101, 110, 103, 105, 110, 101, 34, 44,
+        34, 101, 110, 116, 114, 121, 34, 58, 91, 93, 44,
+        34, 99, 97, 112, 97, 98, 105, 108, 105, 116, 105, 101, 115, 34, 58, 91, 123,
+        34, 99, 111, 110, 116, 114, 97, 99, 116, 34, 58, 34,
+        100, 111, 99, 117, 109, 101, 110, 116, 97, 116, 105, 111, 110, 45,
+        112, 114, 111, 106, 101, 99, 116, 105, 111, 110, 34, 44,
+        34, 105, 110, 118, 111, 99, 97, 116, 105, 111, 110, 34, 58, 123,
+        34, 107, 105, 110, 100, 34, 58, 34, 109, 110, 99, 115, 45, 114, 117, 110, 45, 97, 112, 112, 34, 44,
+        34, 112, 97, 116, 104, 34, 58, 34, 97, 112, 112, 115, 47, 109, 110, 99, 115, 45, 100, 111, 99, 45, 108, 105, 118, 101, 46, 106, 115, 111, 110, 34, 125, 44,
+        34, 118, 101, 114, 115, 105, 111, 110, 34, 58, 34, 49, 34, 125, 93, 44,
+        34, 100, 101, 112, 101, 110, 100, 101, 110, 99, 105, 101, 115, 34, 58, 91, 123,
+        34, 99, 111, 110, 116, 114, 97, 99, 116, 34, 58, 34,
+        109, 110, 99, 115, 46, 99, 111, 109, 112, 105, 108, 101, 114, 46,
+        100, 101, 99, 108, 97, 114, 97, 116, 105, 111, 110, 45, 105, 110, 118, 101, 110, 116, 111, 114, 121, 34, 44,
+        34, 114, 101, 113, 117, 105, 114, 101, 100, 34, 58, 116, 114, 117, 101, 125, 93, 44,
+        34, 115, 116, 114, 117, 99, 116, 117, 114, 101, 34, 58, 123,
+        34, 108, 97, 121, 111, 117, 116, 34, 58, 34,
+        109, 110, 99, 115, 46, 114, 101, 112, 111, 115, 105, 116, 111, 114, 121, 45, 108, 97, 121, 111, 117, 116, 47, 49, 34, 44,
+        34, 115, 117, 114, 102, 97, 99, 101, 115, 34, 58, 91,
+        123, 34, 112, 97, 116, 104, 34, 58, 34, 110, 97, 116, 105, 118, 101, 47, 34, 44,
+        34, 97, 114, 116, 105, 102, 97, 99, 116, 95, 99, 108, 97, 115, 115, 34, 58, 34,
+        97, 117, 116, 104, 111, 114, 105, 116, 97, 116, 105, 118, 101, 34, 125, 44,
+        123, 34, 112, 97, 116, 104, 34, 58, 34, 82, 69, 65, 68, 77, 69, 46, 109, 100, 34, 44,
+        34, 97, 114, 116, 105, 102, 97, 99, 116, 95, 99, 108, 97, 115, 115, 34, 58, 34,
+        109, 105, 120, 101, 100, 34, 125, 44,
+        123, 34, 112, 97, 116, 104, 34, 58, 34, 112, 114, 111, 106, 101, 99, 116, 45, 118, 105, 101, 119, 46, 106, 115, 111, 110, 34, 44,
+        34, 97, 114, 116, 105, 102, 97, 99, 116, 95, 99, 108, 97, 115, 115, 34, 58, 34,
+        100, 101, 114, 105, 118, 101, 100, 34, 125, 93, 125, 125
+    ];
+}
+
+fn build_project_view_json(source_hex: [byte; 64]) -> (result: [byte; up_to 1024]) {
+    let pre: [byte; up_to 256] = pv_prefix_bytes();
+    let suf: [byte; up_to 512] = pv_suffix_bytes();
+    let total: u64 = pre.len + 64 + suf.len;
+    let b0: [byte; 1024] = [0; 1024];
+    let b1: [byte; 1024] = copy_span(b0, 0, pre, 0, pre.len);
+    let b2: [byte; 1024] = copy_span(b1, pre.len, source_hex, 0, 64);
+    let b3: [byte; 1024] = copy_span(b2, pre.len + 64, suf, 0, suf.len);
+    return b3[0..total];
+}
+
+fn expected_source_id_needle(source_hex: [byte; 64]) -> (result: [byte; up_to 128]) {
+    // "source_identity":"sha256:<64 hex>" (90 bytes)
+    let key: [byte; up_to 32] = [
+        34, 115, 111, 117, 114, 99, 101, 95, 105, 100, 101, 110, 116, 105, 116, 121, 34, 58, 34,
+        115, 104, 97, 50, 53, 54, 58
+    ];
+    let b0: [byte; 128] = [0; 128];
+    let b1: [byte; 128] = copy_span(b0, 0, key, 0, key.len);
+    let b2: [byte; 128] = copy_span(b1, key.len, source_hex, 0, 64);
+    let b3: [byte; 128] = replace(b2, key.len + 64, 34);
+    let total: u64 = key.len + 65;
+    return b3[0..total];
+}
+
+// Authoritative source-derived verification (never trusts a "state":"fresh" claim):
+// 0 = FreshValid, 1 = MissingSource, 2 = MissingProjection, 3 = StaleSourceIdentityMismatch, 4 = InvalidSchema
+fn same_projection(a: [byte; up_to 1024], b: [byte; up_to 1024]) -> (result: bool) {
+    if a.len != b.len { return false; }
+    iterate i up_to 1024 carrying ok: bool = true {
+        next ok = ok && same_byte(a, b, i);
+    }
+    return ok;
+}
+
+fn same_byte(a: [byte; up_to 1024], b: [byte; up_to 1024], i: u64) -> (result: bool) {
+    if i >= a.len { return true; }
+    return a[i] == b[i];
+}
+
+fn verify_project_view() -> (result: u64)
+    capability fs_root
+    effect fs_list authorized_by fs_root
+    effect fs_read authorized_by fs_root
+{
+    let src_idx: u64 = fsd.fs_find_entry(name_project_json());
+    if !valid_source(src_idx) {
+        return 1;
+    }
+    let view_bytes: [byte; up_to 1024] = fs_read_file_1024(name_project_view());
+    if view_bytes.len < 32 {
+        return 2;
+    }
+    let src_hash: [byte; 32] = fs_sha256_file(src_idx);
+    let src_hex: [byte; 64] = digest_to_hex64(src_hash);
+    if !same_projection(view_bytes, build_project_view_json(src_hex)) {
+        return 3;
+    }
+    return 0;
+}
+
+fn regenerate_project_view() -> (result: ProjectViewOpReceipt)
+    capability fs_root
+    effect fs_list authorized_by fs_root
+    effect fs_read authorized_by fs_root
+    effect fs_write authorized_by fs_root
+{
+    let zero32: [byte; 32] = [0; 32];
+    let src_idx: u64 = fsd.fs_find_entry(name_project_json());
+    if !valid_source(src_idx) {
+        return ProjectViewOpReceipt {
+            status: 1, source_bytes: 0, projection_bytes: 0, sync_barriers: 0,
+            source_sha256: zero32, projection_sha256: zero32, verified_source_identity: false
+        };
+    }
+    let src_sz: u64 = fs_entry_size_at(src_idx);
+    let first: [byte; up_to 64] = fs_read_bytes_at(src_idx, 0, 1);
+    if first.len == 0 || first[0] != 123 {
+        return ProjectViewOpReceipt {
+            status: 2, source_bytes: src_sz, projection_bytes: 0, sync_barriers: 0,
+            source_sha256: zero32, projection_sha256: zero32, verified_source_identity: false
+        };
+    }
+    let src_hash: [byte; 32] = fs_sha256_file(src_idx);
+    let src_hex: [byte; 64] = digest_to_hex64(src_hash);
+    let pv_json: [byte; up_to 1024] = build_project_view_json(src_hex);
+    let wrec: fsd.DurableOpReceipt = fs_durable_write_1024(name_project_view(), name_project_view_tmp(), pv_json);
+    if wrec.status != 0 {
+        return ProjectViewOpReceipt {
+            status: 3, source_bytes: src_sz, projection_bytes: 0, sync_barriers: wrec.sync_barriers,
+            source_sha256: src_hash, projection_sha256: zero32, verified_source_identity: false
+        };
+    }
+    let final_idx: u64 = fsd.fs_find_entry(name_project_view());
+    let proj_hash: [byte; 32] = fs_sha256_file(final_idx);
+    let verdict: u64 = verify_project_view();
+    return ProjectViewOpReceipt {
+        status: select(verdict == 0, 0, 4),
+        source_bytes: src_sz,
+        projection_bytes: wrec.bytes_written,
+        sync_barriers: wrec.sync_barriers,
+        source_sha256: src_hash,
+        projection_sha256: proj_hash,
+        verified_source_identity: verdict == 0
+    };
+}
+
+// --- Scenario B: Real Generated Documentation Region Maintenance (`README.md`) ---
+
+fn marker_begin() -> (result: [byte; up_to 128]) {
+    // "<!-- MNCS:generated:begin -->" (29 bytes)
+    return [
+        60, 33, 45, 45, 32, 77, 78, 67, 83, 58, 103, 101, 110, 101, 114, 97, 116, 101, 100, 58,
+        98, 101, 103, 105, 110, 32, 45, 45, 62
+    ];
+}
+
+fn marker_end() -> (result: [byte; up_to 128]) {
+    // "<!-- MNCS:generated:end -->" (27 bytes)
+    return [
+        60, 33, 45, 45, 32, 77, 78, 67, 83, 58, 103, 101, 110, 101, 114, 97, 116, 101, 100, 58,
+        101, 110, 100, 32, 45, 45, 62
+    ];
+}
+
+fn build_readme_region(source_hex: [byte; 64]) -> (result: [byte; up_to 256]) {
+    // <!-- MNCS:generated:begin -->\n## Project entry\nSource: sha256:<first16>\nProvider: apps/mncs-doc-live.json\n<!-- MNCS:generated:end -->
+    let pre: [byte; up_to 128] = [
+        60, 33, 45, 45, 32, 77, 78, 67, 83, 58, 103, 101, 110, 101, 114, 97, 116, 101, 100, 58,
+        98, 101, 103, 105, 110, 32, 45, 45, 62, 10,
+        35, 35, 32, 80, 114, 111, 106, 101, 99, 116, 32, 101, 110, 116, 114, 121, 10,
+        83, 111, 117, 114, 99, 101, 58, 32, 115, 104, 97, 50, 53, 54, 58
+    ];
+    let suf: [byte; up_to 128] = [
+        10, 80, 114, 111, 118, 105, 100, 101, 114, 58, 32,
+        97, 112, 112, 115, 47, 109, 110, 99, 115, 45, 100, 111, 99, 45, 108, 105, 118, 101, 46, 106, 115, 111, 110, 10,
+        60, 33, 45, 45, 32, 77, 78, 67, 83, 58, 103, 101, 110, 101, 114, 97, 116, 101, 100, 58,
+        101, 110, 100, 32, 45, 45, 62
+    ];
+    let total: u64 = pre.len + 16 + suf.len;
+    let b0: [byte; 256] = [0; 256];
+    let b1: [byte; 256] = copy_span(b0, 0, pre, 0, pre.len);
+    let b2: [byte; 256] = copy_span(b1, pre.len, source_hex, 0, 16);
+    let b3: [byte; 256] = copy_span(b2, pre.len + 16, suf, 0, suf.len);
+    return b3[0..total];
+}
+
+fn region_status_u64(s: region.RegionStatus) -> (result: u64) {
+    return match s {
+        Missing => 0,
+        Invalid => 1,
+        Valid => 2,
+    };
+}
+
+fn regenerate_readme_region() -> (result: ReadmeRegionOpReceipt)
+    capability fs_root
+    effect fs_list authorized_by fs_root
+    effect fs_read authorized_by fs_root
+    effect fs_write authorized_by fs_root
+{
+    let src_idx: u64 = fsd.fs_find_entry(name_project_json());
+    if !valid_source(src_idx) {
+        return ReadmeRegionOpReceipt { status: 1, region_status: 0, admit_reason: 1, prefix_bytes: 0, suffix_bytes: 0, final_bytes: 0, sync_barriers: 0 };
+    }
+    let readme: [byte; up_to 1024] = fs_read_file_1024(name_readme());
+    if readme.len == 0 {
+        return ReadmeRegionOpReceipt { status: 2, region_status: 0, admit_reason: 4, prefix_bytes: 0, suffix_bytes: 0, final_bytes: 0, sync_barriers: 0 };
+    }
+    let mb: [byte; up_to 128] = marker_begin();
+    let me: [byte; up_to 128] = marker_end();
+    let bc: u64 = count_sub(readme, mb);
+    let ec: u64 = count_sub(readme, me);
+    let bs: u64 = find_first_sub(readme, mb);
+    let es: u64 = find_first_sub(readme, me);
+    let be: u64 = select(bs < 1024, bs + mb.len, 0);
+    let ee: u64 = select(es < 1024, es + me.len, 0);
+
+    let rdec: region.RegionDecision = region.classify_fields(readme.len, bc, ec, bs, be, es, ee);
+    let rcode: u64 = region_status_u64(rdec.status);
+    let pver: proj_admit.ProjectionVerdict = proj_admit.admit_fields(rcode, 0, 1, 1);
+    if !pver.admit {
+        return ReadmeRegionOpReceipt {
+            status: 3, region_status: rcode, admit_reason: pver.reason,
+            prefix_bytes: 0, suffix_bytes: 0, final_bytes: readme.len, sync_barriers: 0
+        };
+    }
+
+    let src_hash: [byte; 32] = fs_sha256_file(src_idx);
+    let src_hex: [byte; 64] = digest_to_hex64(src_hash);
+    let gen: [byte; up_to 256] = build_readme_region(src_hex);
+    let pre_len: u64 = rdec.prefix_end;
+    let suf_len: u64 = readme.len - rdec.suffix_start;
+    let total: u64 = pre_len + gen.len + suf_len;
+    if total > 1024 {
+        return ReadmeRegionOpReceipt {
+            status: 4, region_status: rcode, admit_reason: pver.reason,
+            prefix_bytes: pre_len, suffix_bytes: suf_len, final_bytes: readme.len, sync_barriers: 0
+        };
+    }
+
+    let b0: [byte; 1024] = [0; 1024];
+    let b1: [byte; 1024] = copy_span(b0, 0, readme, 0, pre_len);
+    let b2: [byte; 1024] = copy_span(b1, pre_len, gen, 0, gen.len);
+    let b3: [byte; 1024] = copy_span(b2, pre_len + gen.len, readme, rdec.suffix_start, suf_len);
+    let out_doc: [byte; up_to 1024] = b3[0..total];
+
+    let wrec: fsd.DurableOpReceipt = fs_durable_write_1024(name_readme(), name_readme_tmp(), out_doc);
+    return ReadmeRegionOpReceipt {
+        status: select(wrec.status == 0, 0, 4),
+        region_status: rcode,
+        admit_reason: pver.reason,
+        prefix_bytes: pre_len,
+        suffix_bytes: suf_len,
+        final_bytes: wrec.bytes_written,
+        sync_barriers: wrec.sync_barriers
+    };
+}
+
+// --- Scenario C: Real Selective Invalidation (`project-view.json` vs `rfc-index.generated.md`) ---
+
+fn build_rfc_index_md(rfc_hex: [byte; 64]) -> (result: [byte; up_to 1024]) {
+    // # RFC Index\n<!-- source_identity:sha256:<64 hex> -->\n- RFC-0001: Foundation\n
+    let pre: [byte; up_to 64] = [
+        35, 32, 82, 70, 67, 32, 73, 110, 100, 101, 120, 10,
+        60, 33, 45, 45, 32, 115, 111, 117, 114, 99, 101, 95, 105, 100, 101, 110, 116, 105, 116, 121, 58,
+        115, 104, 97, 50, 53, 54, 58
+    ];
+    let suf: [byte; up_to 64] = [
+        32, 45, 45, 62, 10, 45, 32, 82, 70, 67, 45, 48, 48, 48, 49, 58, 32,
+        70, 111, 117, 110, 100, 97, 116, 105, 111, 110, 10
+    ];
+    let total: u64 = pre.len + 64 + suf.len;
+    let b0: [byte; 1024] = [0; 1024];
+    let b1: [byte; 1024] = copy_span(b0, 0, pre, 0, pre.len);
+    let b2: [byte; 1024] = copy_span(b1, pre.len, rfc_hex, 0, 64);
+    let b3: [byte; 1024] = copy_span(b2, pre.len + 64, suf, 0, suf.len);
+    return b3[0..total];
+}
+
+fn verify_rfc_index() -> (result: u64)
+    capability fs_root
+    effect fs_list authorized_by fs_root
+    effect fs_read authorized_by fs_root
+{
+    let src_idx: u64 = fsd.fs_find_entry(name_rfc_source());
+    if !valid_source(src_idx) {
+        return 1;
+    }
+    let cur: [byte; up_to 1024] = fs_read_file_1024(name_rfc_index());
+    if cur.len < 64 {
+        return 2;
+    }
+    let h: [byte; 32] = fs_sha256_file(src_idx);
+    let hx: [byte; 64] = digest_to_hex64(h);
+    if !same_projection(cur, build_rfc_index_md(hx)) {
+        return 3;
+    }
+    return 0;
+}
+
+fn repair_if_needed(needed: bool) -> (result: u64)
+    capability fs_root
+    effect fs_list authorized_by fs_root
+    effect fs_read authorized_by fs_root
+    effect fs_write authorized_by fs_root
+{
+    if !needed { return 0; }
+    return regenerate_project_view().sync_barriers;
+}
+
+fn selective_regenerate() -> (result: SelectiveRegenReceipt)
+    capability fs_root
+    effect fs_list authorized_by fs_root
+    effect fs_read authorized_by fs_root
+    effect fs_write authorized_by fs_root
+{
+    let v_before: u64 = verify_project_view();
+    let r_before: u64 = verify_rfc_index();
+
+    let v_need: bool = v_before != 0;
+    let r_need: bool = r_before != 0;
+
+    let v_sync: u64 = repair_if_needed(v_need);
+
+    let r_sync: u64 = 0;
+    if r_need {
+        let rsrc_idx: u64 = fsd.fs_find_entry(name_rfc_source());
+        if valid_source(rsrc_idx) {
+            let rh: [byte; 32] = fs_sha256_file(rsrc_idx);
+            let rhx: [byte; 64] = digest_to_hex64(rh);
+            let md: [byte; up_to 1024] = build_rfc_index_md(rhx);
+            let w: fsd.DurableOpReceipt = fs_durable_write_1024(name_rfc_index(), name_rfc_index_tmp(), md);
+            return SelectiveRegenReceipt {
+                view_regenerated: v_need,
+                rfc_regenerated: true,
+                avoided_regenerations: select(v_need, 0, 1),
+                sync_barriers: v_sync + w.sync_barriers,
+                view_verdict_after: verify_project_view(),
+                rfc_verdict_after: verify_rfc_index()
+            };
+        }
+    }
+
+    let avoided: u64 = select(v_need, 0, 1) + select(r_need, 0, 1);
+    return SelectiveRegenReceipt {
+        view_regenerated: v_need,
+        rfc_regenerated: false,
+        avoided_regenerations: avoided,
+        sync_barriers: v_sync + r_sync,
+        view_verdict_after: verify_project_view(),
+        rfc_verdict_after: verify_rfc_index()
+    };
+}
+
+// --- Scenarios D & E: Functional Provider Invocation & Doctor Repair ---
+
+fn arg_run_app() -> (result: [byte; up_to 1024]) {
+    // "run-app"
+    return [114, 117, 110, 45, 97, 112, 112];
+}
+
+fn arg_library() -> (result: [byte; up_to 1024]) {
+    // "--library"
+    return [45, 45, 108, 105, 98, 114, 97, 114, 121];
+}
+
+fn arg_grant_fs() -> (result: [byte; up_to 1024]) {
+    // "--grant-fs"
+    return [45, 45, 103, 114, 97, 110, 116, 45, 102, 115];
+}
+
+fn arg_step_budget() -> (result: [byte; up_to 1024]) {
+    // "--step-budget"
+    return [45, 45, 115, 116, 101, 112, 45, 98, 117, 100, 103, 101, 116];
+}
+
+fn arg_budget_val() -> (result: [byte; up_to 1024]) {
+    // "20000000"
+    return [50, 48, 48, 48, 48, 48, 48, 48];
+}
+
+fn arg_dashdash() -> (result: [byte; up_to 1024]) {
+    // "--"
+    return [45, 45];
+}
+
+fn arg_verify() -> (result: [byte; up_to 1024]) {
+    // "verify"
+    return [118, 101, 114, 105, 102, 121];
+}
+
+fn invoke_structure_provider(
+    mncs_bin: [byte; up_to 1024],
+    app_desc: [byte; up_to 1024],
+    lib_root: [byte; up_to 1024],
+    stdlib_root: [byte; up_to 1024],
+    testlib_root: [byte; up_to 1024],
+    grant_fs_arg: [byte; up_to 1024],
+    cwd: [byte; up_to 1024]
+) -> (result: proc.ProcessResult)
+    capability process_capability
+    effect process_run authorized_by process_capability
+{
+    let req: proc.ProcessRequest = proc.ProcessRequest {
+        program: mncs_bin,
+        argv: [
+            arg_run_app(), app_desc,
+            arg_library(), lib_root,
+            arg_library(), stdlib_root,
+            arg_library(), testlib_root,
+            arg_step_budget(), arg_budget_val(),
+            arg_grant_fs(), grant_fs_arg,
+            arg_dashdash(), arg_verify()
+        ],
+        argv_count: 14,
+        current_dir: cwd,
+        environment: [],
+        environment_count: 0,
+        resources: fsd.default_envelope(),
+        stdin: [],
+        stdin_chunks: [],
+        stdin_chunk_count: 0,
+        stdout_limit: 1024,
+        stderr_limit: 1024,
+        deadline_ms: 15000
+    };
+    return proc.run(req);
+}
+
+fn doctor_repair_with_provider(
+    mncs_bin: [byte; up_to 1024],
+    app_desc: [byte; up_to 1024],
+    lib_root: [byte; up_to 1024],
+    stdlib_root: [byte; up_to 1024],
+    testlib_root: [byte; up_to 1024],
+    grant_fs_arg: [byte; up_to 1024],
+    cwd: [byte; up_to 1024]
+) -> (result: DoctorProviderRepairReceipt)
+    capability fs_root
+    capability process_capability
+    effect fs_list authorized_by fs_root
+    effect fs_read authorized_by fs_root
+    effect fs_write authorized_by fs_root
+    effect process_run authorized_by process_capability
+{
+    // 1. Actually invoke the live structure-verdict provider before repair!
+    let p_before: proc.ProcessResult = invoke_structure_provider(mncs_bin, app_desc, lib_root, stdlib_root, testlib_root, grant_fs_arg, cwd);
+    let before_v: u64 = select(p_before.has_exit_code && p_before.exit_code >= 0, p_before.exit_code as u64, 99);
+    if before_v < 2 || before_v > 4 || p_before.stdout.len == 0 {
+        return DoctorProviderRepairReceipt {
+            before_verdict: before_v, after_verdict: before_v,
+            provider_invoked_before: p_before.stdout.len > 0,
+            provider_invoked_after: false,
+            repaired: false, sync_barriers: 0
+        };
+    }
+
+    // 2. Execute authorized native projection regeneration
+    let rep: ProjectViewOpReceipt = regenerate_project_view();
+
+    // 3. Re-invoke the ACTUAL structure-verdict provider to verify original failed obligation!
+    let p_after: proc.ProcessResult = invoke_structure_provider(mncs_bin, app_desc, lib_root, stdlib_root, testlib_root, grant_fs_arg, cwd);
+    let after_v: u64 = select(p_after.has_exit_code && p_after.exit_code >= 0, p_after.exit_code as u64, 99);
+
+    return DoctorProviderRepairReceipt {
+        before_verdict: before_v,
+        after_verdict: after_v,
+        provider_invoked_before: p_before.stdout.len > 0,
+        provider_invoked_after: p_after.stdout.len > 0,
+        repaired: rep.status == 0 && after_v == 0 && p_after.stdout.len > 0,
+        sync_barriers: rep.sync_barriers
+    };
+}

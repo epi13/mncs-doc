@@ -1,0 +1,38 @@
+mncs 0.19;
+
+module mncs.doc.tests.live_engine;
+
+use mncs.test.assertions;
+use mncs.test.suite;
+use mncs.std.sha256.v1 as sha256;
+use mncs.doc.live_engine.v1 as eng;
+
+test authoritative_project_view_and_region_helpers() -> (result: TestResult) {
+    // 1. Real SHA-256 of "{\"repository\":\"mncs-doc\"}" -> hex64 -> embedded in mncs.project-view/1 JSON
+    let sample: [byte; up_to 1024] = [123, 34, 114, 101, 112, 111, 34, 58, 34, 100, 111, 99, 34, 125];
+    let digest: [byte; 32] = sha256.digest_standard(sample);
+    let hex64: [byte; 64] = eng.digest_to_hex64(digest);
+    let pv: [byte; up_to 1024] = eng.build_project_view_json(hex64);
+    let needle: [byte; up_to 128] = eng.expected_source_id_needle(hex64);
+
+    let has_id: bool = eng.find_first_sub(pv, needle) < 1024;
+    let pv_len_ok: bool = pv.len > 400 && pv.len < 1024;
+
+    // 2. README region builder contains exact begin and end markers once each
+    let reg_bytes: [byte; up_to 256] = eng.build_readme_region(hex64);
+    let b0: [byte; 1024] = [0; 1024];
+    let b1: [byte; 1024] = copy_span(b0, 0, reg_bytes, 0, reg_bytes.len);
+    let wide: [byte; up_to 1024] = b1[0..reg_bytes.len];
+    let bc: u64 = eng.count_sub(wide, eng.marker_begin());
+    let ec: u64 = eng.count_sub(wide, eng.marker_end());
+
+    return from_assertion(equals_bool(true, has_id && pv_len_ok && bc == 1 && ec == 1, 61001));
+}
+
+test reject_changed_payload_and_extra_bytes() -> (result: TestResult) {
+    let original: [byte; up_to 1024] = [230, 151, 165];
+    let changed: [byte; up_to 1024] = [230, 151, 166];
+    let extra: [byte; up_to 1024] = [230, 151, 165, 10];
+    let exact: bool = eng.same_projection(original, original);
+    return from_assertion(equals_bool(true, exact && !eng.same_projection(original, changed) && !eng.same_projection(original, extra), 61002));
+}

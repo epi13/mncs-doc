@@ -5,3 +5,4 @@ __pycache__/
 # Provider-managed agent worktrees (environment provision_checkouts);
 # environment-owned runtime state, never source.
 /.worktrees/
+apps/.mncs/cache/

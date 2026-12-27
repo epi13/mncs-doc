@@ -1,0 +1,69 @@
+mncs 0.19;
+
+// Bounded subset of the Gen-10 platform file lookup and process envelope.
+module mncs.doc.live_io.v1;
+use mncs.std.process.v1 as proc;
+
+record DurableOpReceipt {
+    status: u64,
+    pre_generation: u64,
+    post_generation: u64,
+    entry_index: u64,
+    bytes_written: u64,
+    sync_barriers: u64,
+    verified_readback: bool
+}
+
+fn byte_eq_at(a: [byte; up_to 64], b: [byte; up_to 64], i: u64) -> (result: bool) {
+    if i >= a.len {
+        return true;
+    }
+    return a[i] == b[i];
+}
+
+fn bytes_eq_64(a: [byte; up_to 64], b: [byte; up_to 64]) -> (result: bool) {
+    if a.len != b.len {
+        return false;
+    }
+    iterate i up_to 64 carrying ok: bool = true {
+        let eq: bool = byte_eq_at(a, b, i);
+        next ok = select(eq, ok, false);
+    }
+    return ok;
+}
+
+fn check_entry_name(index: u64, count: u64, target: [byte; up_to 64]) -> (result: u64)
+    capability fs_root
+    effect fs_list authorized_by fs_root
+{
+    if index >= count {
+        return 1024;
+    }
+    let name: [byte; up_to 64] = fs_entry_name_at(index);
+    if bytes_eq_64(name, target) {
+        return index;
+    }
+    return 1024;
+}
+
+fn fs_find_entry(target: [byte; up_to 64]) -> (result: u64)
+    capability fs_root
+    effect fs_list authorized_by fs_root
+{
+    let count: u64 = fs_list_count();
+    iterate i up_to 1024 carrying found: u64 = 1024 {
+        let cand: u64 = check_entry_name(i, count, target);
+        next found = select(cand < 1024, cand, found);
+    }
+    return found;
+}
+
+fn default_envelope() -> (result: proc.ProcessResourceEnvelope) {
+    return proc.ProcessResourceEnvelope {
+        memory_high_bytes: 0,
+        memory_max_bytes: 0,
+        swap_max_bytes: 0,
+        has_swap_max: false,
+        process_max: 0
+    };
+}

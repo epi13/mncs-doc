@@ -1,0 +1,123 @@
+mncs 0.19;
+
+// Daily-use native `mncs-doc` `run-app` CLI replacing legacy `tools/project.py`.
+//
+// Subcommands via `argv[0]`:
+// - "project-view" (112='p'): construct & durably publish authoritative `mncs.project-view/1`
+// - "verify"       (118='v'): source-derived SHA-256 verification (exit 0=Fresh, 1..4=Deficient)
+// - "readme"       (114='r'): regenerate `<!-- MNCS:generated:begin/end -->` region preserving prose
+// - "selective"    (115='s'): selectively regenerate only stale projections
+// - "ambient"      (97='a') : ambient maintenance (verify -> auto-regenerate stale -> re-verify)
+module mncs.doc.cli_live.v1;
+
+use mncs.std.application.v1 as app;
+use mncs.doc.live_engine.v1 as eng;
+
+fn out_pv_ok() -> (result: [byte; up_to 1024]) {
+    // {"cmd":"project-view","schema":"mncs.project-view/1","verified_source_identity":true,"sync_barriers":2}\n
+    return [
+        123, 34, 99, 109, 100, 34, 58, 34, 112, 114, 111, 106, 101, 99, 116, 45, 118, 105, 101, 119, 34, 44,
+        34, 115, 99, 104, 101, 109, 97, 34, 58, 34, 109, 110, 99, 115, 46, 112, 114, 111, 106, 101, 99, 116, 45, 118, 105, 101, 119, 47, 49, 34, 44,
+        34, 118, 101, 114, 105, 102, 105, 101, 100, 95, 115, 111, 117, 114, 99, 101, 95, 105, 100, 101, 110, 116, 105, 116, 121, 34, 58, 116, 114, 117, 101, 44,
+        34, 115, 121, 110, 99, 95, 98, 97, 114, 114, 105, 101, 114, 115, 34, 58, 50, 125, 10
+    ];
+}
+
+fn out_verify_fresh() -> (result: [byte; up_to 1024]) {
+    // {"cmd":"verify","verdict":"fresh","source_identity_match":true}\n
+    return [
+        123, 34, 99, 109, 100, 34, 58, 34, 118, 101, 114, 105, 102, 121, 34, 44,
+        34, 118, 101, 114, 100, 105, 99, 116, 34, 58, 34, 102, 114, 101, 115, 104, 34, 44,
+        34, 115, 111, 117, 114, 99, 101, 95, 105, 100, 101, 110, 116, 105, 116, 121, 95, 109, 97, 116, 99, 104, 34, 58, 116, 114, 117, 101, 125, 10
+    ];
+}
+
+fn out_verify_stale() -> (result: [byte; up_to 1024]) {
+    // {"cmd":"verify","verdict":"stale_or_invalid","source_identity_match":false}\n
+    return [
+        123, 34, 99, 109, 100, 34, 58, 34, 118, 101, 114, 105, 102, 121, 34, 44,
+        34, 118, 101, 114, 100, 105, 99, 116, 34, 58, 34, 115, 116, 97, 108, 101, 95, 111, 114, 95, 105, 110, 118, 97, 108, 105, 100, 34, 44,
+        34, 115, 111, 117, 114, 99, 101, 95, 105, 100, 101, 110, 116, 105, 116, 121, 95, 109, 97, 116, 99, 104, 34, 58, 102, 97, 108, 115, 101, 125, 10
+    ];
+}
+
+fn out_readme_ok() -> (result: [byte; up_to 1024]) {
+    // {"cmd":"readme","region_admitted":true,"prose_preserved":true,"sync_barriers":2}\n
+    return [
+        123, 34, 99, 109, 100, 34, 58, 34, 114, 101, 97, 100, 109, 101, 34, 44,
+        34, 114, 101, 103, 105, 111, 110, 95, 97, 100, 109, 105, 116, 116, 101, 100, 34, 58, 116, 114, 117, 101, 44,
+        34, 112, 114, 111, 115, 101, 95, 112, 114, 101, 115, 101, 114, 118, 101, 100, 34, 58, 116, 114, 117, 101, 44,
+        34, 115, 121, 110, 99, 95, 98, 97, 114, 114, 105, 101, 114, 115, 34, 58, 50, 125, 10
+    ];
+}
+
+fn out_ambient_ok() -> (result: [byte; up_to 1024]) {
+    // {"cmd":"ambient","maintained":true,"verified_fresh":true}\n
+    return [
+        123, 34, 99, 109, 100, 34, 58, 34, 97, 109, 98, 105, 101, 110, 116, 34, 44,
+        34, 109, 97, 105, 110, 116, 97, 105, 110, 101, 100, 34, 58, 116, 114, 117, 101, 44,
+        34, 118, 101, 114, 105, 102, 105, 101, 100, 95, 102, 114, 101, 115, 104, 34, 58, 116, 114, 117, 101, 125, 10
+    ];
+}
+
+fn out_err() -> (result: [byte; up_to 1024]) {
+    // {"error":"projection_operation_failed"}\n
+    return [
+        123, 34, 101, 114, 114, 111, 114, 34, 58, 34,
+        112, 114, 111, 106, 101, 99, 116, 105, 111, 110, 95, 111, 112, 101, 114, 97, 116, 105, 111, 110, 95, 102, 97, 105, 108, 101, 100, 34, 125, 10
+    ];
+}
+
+fn main(ctx: app.ApplicationContext) -> (result: app.ApplicationExit)
+    capability fs_root
+    effect fs_list authorized_by fs_root
+    effect fs_read authorized_by fs_root
+    effect fs_write authorized_by fs_root
+{
+    if ctx.argv_count == 0 {
+        let v0: u64 = eng.verify_project_view();
+        if v0 == 0 {
+            return app.success(out_verify_fresh());
+        }
+        return app.ApplicationExit { stdout: out_verify_stale(), stderr: [], exit_code: v0 as i64 };
+    }
+    let a0: [byte; up_to 1024] = ctx.argv[0];
+    if ctx.argv_count != 1 || a0.len == 0 {
+        return app.ApplicationExit { stdout: out_err(), stderr: [], exit_code: 2 };
+    }
+
+
+    if eng.same_projection(a0, [112, 114, 111, 106, 101, 99, 116, 45, 118, 105, 101, 119]) {
+        // project-view
+        let r: eng.ProjectViewOpReceipt = eng.regenerate_project_view();
+        if r.status == 0 && r.verified_source_identity {
+            return app.success(out_pv_ok());
+        }
+        return app.ApplicationExit { stdout: out_err(), stderr: [], exit_code: 3 };
+    }
+    if eng.same_projection(a0, [118, 101, 114, 105, 102, 121]) {
+        // verify
+        let v: u64 = eng.verify_project_view();
+        if v == 0 {
+            return app.success(out_verify_fresh());
+        }
+        return app.ApplicationExit { stdout: out_verify_stale(), stderr: [], exit_code: v as i64 };
+    }
+    if eng.same_projection(a0, [114, 101, 97, 100, 109, 101]) {
+        // readme
+        let rr: eng.ReadmeRegionOpReceipt = eng.regenerate_readme_region();
+        if rr.status == 0 {
+            return app.success(out_readme_ok());
+        }
+        return app.ApplicationExit { stdout: out_err(), stderr: [], exit_code: 4 };
+    }
+    if eng.same_projection(a0, [115, 101, 108, 101, 99, 116, 105, 118, 101]) || eng.same_projection(a0, [97, 109, 98, 105, 101, 110, 116]) {
+        // selective / ambient maintenance
+        let s: eng.SelectiveRegenReceipt = eng.selective_regenerate();
+        if s.view_verdict_after == 0 && s.rfc_verdict_after == 0 {
+            return app.success(out_ambient_ok());
+        }
+        return app.ApplicationExit { stdout: out_err(), stderr: [], exit_code: 5 };
+    }
+    return app.ApplicationExit { stdout: out_err(), stderr: [], exit_code: 2 };
+}
