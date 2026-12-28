@@ -52,3 +52,20 @@ through mncs.doc.state.v1. A stale identity, unknown route, missing native
 runtime or malformed decision fails closed. Repository-specific modules,
 arbitrary output paths and legacy project-apply operations are unsupported.
 The independent flat-file CLI still uses its fixed Doc template.
+
+## Read-only region admission
+
+Use `project-admit --document PATH --generated PATH --sources N --template-present 0|1 --result-envelope`.
+The caller selects authorized inputs. Each must be a regular file up to
+16 MiB. The optional `--create` allows a missing region. A lone, reversed
+or duplicate marker is invalid even with creation enabled. Doc computes
+byte spans and returns the native classification and admission decision in
+`mncs.doc.region-admission/1`. Status 0 means missing, 1 invalid and 2 valid.
+A refusal has `admit` false and omits the candidate. Exit zero alone does
+not mean admission.
+
+On admission, decode `expected_base64` as the complete candidate and compare
+`document_sha256` to the lowercase hex SHA-256 of the original bytes, or null
+for an absent document. The entire response is limited to 2 MiB. Recheck
+the preimage, authority and ownership before any change. Doc accepts no
+output path and never writes to the document.

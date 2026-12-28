@@ -54,7 +54,7 @@ fn classify_fields(source_length_value: u64, begin_count_value: u64, end_count_v
 }
 
 fn classify(input: RegionInput) -> (result: RegionDecision) {
-    if input.begin_count == 0 || input.end_count == 0 {
+    if input.begin_count == 0 && input.end_count == 0 {
         return empty(RegionStatus.Missing);
     }
     if input.begin_count != 1 || input.end_count != 1 {
@@ -72,5 +72,13 @@ fn classify(input: RegionInput) -> (result: RegionDecision) {
         replacement_end: input.end_end,
         prefix_end: input.begin_start,
         suffix_start: input.end_end
+    };
+}
+
+fn status_code(value: RegionStatus) -> (code: u64) {
+    return match value {
+        Missing => 0,
+        Invalid => 1,
+        Valid => 2,
     };
 }

@@ -17,6 +17,9 @@
       ],
       "fingerprint_sources": [
         "tools/semantic.py",
+        "native/mncs/doc/region.mncs",
+        "native/mncs/doc/projection.mncs",
+        "tests/native/projection_tests.mncs",
         "native/mncs/doc/render_plan.mncs",
         "native/mncs/doc/state.mncs",
         "tests/native/render_plan_tests.mncs"
@@ -119,7 +122,7 @@
   "purpose": "mncs-doc owns the documentation semantic model, xref resolution, validation, example linkage, renderers, and indexes; language/compiler/project facts remain owned by their source repositories and are consumed read-only.",
   "repository": "mncs-doc",
   "schema_version": "mncs.project-view/1",
-  "source_identity": "sha256:95835231baeeabd7432062500cef94f0b2790492dcf10275ccf4c2619ee7df4c",
+  "source_identity": "sha256:82a71641bcd737949e1c37041b1ca52422e832f1ef7e50160d0d141f471b8c0a",
   "structure": {
     "layout": "mncs.repository-layout/1",
     "surfaces": [

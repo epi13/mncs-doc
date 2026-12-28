@@ -87,7 +87,7 @@ jobs:
           root=$(mktemp -d)
           ln -s "$PWD/deps/language/target/debug/mncs" "$root/mncs-gen10"
           export PATH="$root:$PATH"
-          for suite in native/mncs/doc/projection.mncs tests/native/{semantic_projection,render_plan,live_engine}_tests.mncs; do
+          for suite in tests/native/{projection,semantic_projection,render_plan,live_engine}_tests.mncs; do
             mncs-gen10 test "$suite" --library native --library deps/test/native --library deps/stdlib/library --step-budget 20000000 --format json > "$root/report"
             jq -e '.verdict == "PASS" and .summary.passed > 0 and .summary.passed == .selection.available_test_count and .execution.fallback == false' "$root/report"
           done
@@ -99,3 +99,20 @@ jobs:
           jq '.values.purpose="tampered"' "$state" > "$root/bad"
           if python3 "$codec" semantic-project --state "$root/bad" --route machine.project-view > "$root/refused"; then exit 1; else test "$?" = 2; fi
           test ! -s "$root/refused"
+          printf 'α🌍\r\n<!-- MNCS:generated:begin -->\nold\n<!-- MNCS:generated:end -->\r\n尾' > "$root/source"
+          printf '新規\n' > "$root/body"
+          cp "$root/source" "$root/original"
+          region=(python3 "$codec" project-admit --document "$root/source" --generated "$root/body" --sources 2 --template-present 1 --result-envelope)
+          "${region[@]}" > "$root/result"
+          jq -e --arg digest "$(sha256sum "$root/source" | cut -d ' ' -f1)" '.admit == true and .status == 2 and .document_sha256 == $digest' "$root/result"
+          jq -r .expected_base64 "$root/result" | base64 -d > "$root/actual"
+          sed 's/^old$/新規/' "$root/original" | cmp - "$root/actual"
+          cmp "$root/original" "$root/source"
+          printf '<!-- MNCS:generated:begin -->' >> "$root/source"
+          "${region[@]}" --create | jq -e '.admit == false and .status == 1 and (has("expected_base64") | not)'
+          if "${region[@]}" --expect-out "$root/write"; then exit 1; else test "$?" = 2; fi
+          test ! -e "$root/write"
+          ln -s "$root/body" "$root/link"
+          if "${region[@]}" --generated "$root/link"; then exit 1; else test "$?" = 2; fi
+          truncate -s 16777217 "$root/body"
+          if "${region[@]}"; then exit 1; else test "$?" = 2; fi

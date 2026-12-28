@@ -1,0 +1,69 @@
+mncs 0.19;
+module mncs.doc.tests.projection;
+use mncs.test.assertions;
+use mncs.test.suite;
+use mncs.doc.projection.v1 as projection;
+
+test admit_valid_region() -> (result: TestResult) {
+    let verdict: projection.ProjectionVerdict = projection.admit_fields(2, 0, 3, 1);
+    let ok: bool = verdict.admit && verdict.reason == projection.reason_code(projection.ProjectionReason.Admitted);
+    return from_assertion(equals_bool(true, ok, 5501));
+}
+
+test refuse_ambiguous_region() -> (result: TestResult) {
+    let verdict: projection.ProjectionVerdict = projection.admit_fields(1, 1, 3, 1);
+    let ok: bool = verdict.admit == false && verdict.reason == projection.reason_code(projection.ProjectionReason.AmbiguousRegion);
+    return from_assertion(equals_bool(true, ok, 5502));
+}
+
+test missing_region_needs_create_allowed() -> (result: TestResult) {
+    let verdict: projection.ProjectionVerdict = projection.admit_fields(0, 0, 3, 1);
+    let ok: bool = verdict.admit == false && verdict.reason == projection.reason_code(projection.ProjectionReason.CreateForbidden);
+    return from_assertion(equals_bool(true, ok, 5503));
+}
+
+test missing_region_with_create_admits() -> (result: TestResult) {
+    let verdict: projection.ProjectionVerdict = projection.admit_fields(0, 1, 3, 1);
+    let ok: bool = verdict.admit && verdict.reason == projection.reason_code(projection.ProjectionReason.Admitted);
+    return from_assertion(equals_bool(true, ok, 5504));
+}
+
+test refuse_projection_without_sources() -> (result: TestResult) {
+    let verdict: projection.ProjectionVerdict = projection.admit_fields(2, 0, 0, 1);
+    let ok: bool = verdict.admit == false && verdict.reason == projection.reason_code(projection.ProjectionReason.NoSources);
+    return from_assertion(equals_bool(true, ok, 5505));
+}
+
+test refuse_projection_without_template() -> (result: TestResult) {
+    let verdict: projection.ProjectionVerdict = projection.admit_fields(2, 0, 3, 0);
+    let ok: bool = verdict.admit == false && verdict.reason == projection.reason_code(projection.ProjectionReason.NoTemplate);
+    return from_assertion(equals_bool(true, ok, 5506));
+}
+
+test refuse_unknown_region_status() -> (result: TestResult) {
+    let verdict: projection.ProjectionVerdict = projection.admit_fields(9, 1, 3, 1);
+    let ok: bool = verdict.admit == false && verdict.reason == projection.reason_code(projection.ProjectionReason.UnknownStatus);
+    return from_assertion(equals_bool(true, ok, 5507));
+}
+
+test wire_preserves_byte_bounds() -> (result: TestResult) {
+    let v: [u64; 5] = projection.region_plan(99, 1, 1, 7, 36, 54, 81, 0, 1, 1);
+    let ok: bool = v[0] == 2 && v[1] == 1 && v[2] == 0 && v[3] == 7 && v[4] == 81;
+    return from_assertion(equals_bool(true, ok, 5508));
+}
+
+test creation_requires_both_markers_absent() -> (result: TestResult) {
+    let a: [u64; 5] = projection.region_plan(99, 1, 0, 7, 36, 0, 0, 1, 1, 1);
+    let b: [u64; 5] = projection.region_plan(99, 0, 1, 0, 0, 54, 81, 1, 1, 1);
+    let c: [u64; 5] = projection.region_plan(99, 0, 0, 0, 0, 0, 0, 1, 1, 1);
+    let ok: bool = a[0] == 1 && a[1] == 0 && b[0] == 1 && b[1] == 0 && c[0] == 0 && c[1] == 1;
+    return from_assertion(equals_bool(true, ok, 5509));
+}
+
+test invalid_spans_never_grant_replacement() -> (result: TestResult) {
+    let a: [u64; 5] = projection.region_plan(99, 2, 1, 7, 36, 54, 81, 1, 1, 1);
+    let b: [u64; 5] = projection.region_plan(99, 1, 1, 7, 36, 3, 30, 1, 1, 1);
+    let c: [u64; 5] = projection.region_plan(80, 1, 1, 7, 36, 54, 81, 1, 1, 1);
+    let ok: bool = a[1] == 0 && b[1] == 0 && c[1] == 0 && c[3] == 0 && c[4] == 0;
+    return from_assertion(equals_bool(true, ok, 5510));
+}
