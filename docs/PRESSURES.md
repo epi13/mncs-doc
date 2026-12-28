@@ -91,3 +91,18 @@ The structured-document text pressures in `docs/LANGUAGE_PRESSURES.md`
 (Unicode boundaries, source spans, lossless trees, diagnostics) remain
 valid for the document-infrastructure layer and the deterministic
 projection adapter; they are unchanged by this campaign.
+
+## Dynamic semantic projection transport on Gen 10
+
+Environment supplies an absolute semantic-state path selected at invocation
+time and expects a single JSON envelope. The native run-app entry uses
+fixed filesystem grants and its ApplicationExit stdout field holds up to
+1,024 bytes. A machine view for Doctor alone exceeded 12 KiB. Binding the
+flat-file example would select the wrong source and discard most output.
+
+The sole host exception is tools/semantic.py for JSON exchange, fingerprint
+observations and text formatting. It calls the native render plan and
+cannot issue a verdict in its absence. Replace the codec when the launcher
+admits a per-request read handle, structured input and streamed output.
+The CI protocol check exercises a multilingual state and a stale identity
+against the actual native CLI.

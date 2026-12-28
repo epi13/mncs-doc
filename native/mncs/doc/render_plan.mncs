@@ -1,0 +1,73 @@
+mncs 0.19;
+
+// Semantic rendering decisions for the read-only provider. The transport
+// supplies decoded fields and equality observations, never a verdict.
+module mncs.doc.render_plan.v1;
+use mncs.doc.state.v1 as roadmap;
+
+fn equal(left: [byte; up_to 64], right: [byte; up_to 64]) -> (result: bool) {
+    if left.len != right.len { return false; }
+    iterate i over left carrying same: bool = true {
+        next same = same && left[i] == right[i];
+    }
+    return same;
+}
+
+// Tag zero refuses an unknown route. Never fall through to a default template.
+fn select_route(name: [byte; up_to 64]) -> (result: u64) {
+    // human.repository-overview
+    if equal(name, [104, 117, 109, 97, 110, 46, 114, 101, 112, 111, 115, 105, 116, 111, 114, 121, 45, 111, 118, 101, 114, 118, 105, 101, 119]) { return 1; }
+    // machine.project-view
+    if equal(name, [109, 97, 99, 104, 105, 110, 101, 46, 112, 114, 111, 106, 101, 99, 116, 45, 118, 105, 101, 119]) { return 2; }
+    // human.structure
+    if equal(name, [104, 117, 109, 97, 110, 46, 115, 116, 114, 117, 99, 116, 117, 114, 101]) { return 3; }
+    // query.capabilities
+    if equal(name, [113, 117, 101, 114, 121, 46, 99, 97, 112, 97, 98, 105, 108, 105, 116, 105, 101, 115]) { return 4; }
+    // query.dependencies
+    if equal(name, [113, 117, 101, 114, 121, 46, 100, 101, 112, 101, 110, 100, 101, 110, 99, 105, 101, 115]) { return 5; }
+    // human.roadmap
+    if equal(name, [104, 117, 109, 97, 110, 46, 114, 111, 97, 100, 109, 97, 112]) { return 6; }
+    // query.blockers
+    if equal(name, [113, 117, 101, 114, 121, 46, 98, 108, 111, 99, 107, 101, 114, 115]) { return 7; }
+    // machine.verbatim-copy
+    if equal(name, [109, 97, 99, 104, 105, 110, 101, 46, 118, 101, 114, 98, 97, 116, 105, 109, 45, 99, 111, 112, 121]) { return 8; }
+    return 0;
+}
+
+record Progress { complete: u64, output: [u64; 66] }
+
+// A dependency mask refers to declaration order. Forward, missing and
+// self references can never supply a previous completion.
+fn advance(prior: Progress, i: u64, verdict: u64, schema: u64, producer: u64,
+    validation: u64, receipt: u64, subject: u64, blocked: u64,
+    dependencies: u64, known: u64) -> (result: Progress) {
+    if i >= 64 { return prior; }
+    let current: bool = schema == 1 && producer == 1 && validation == 1
+        && receipt == 1 && subject == 1;
+    let satisfied: bool = known == 1 && (dependencies & prior.complete) == dependencies;
+    let state: u64 = roadmap.milestone(verdict, current as u64, satisfied as u64, blocked);
+    let mask: u64 = select(state == 1, prior.complete | ((1 as u64) << i), prior.complete);
+    return Progress { complete: mask, output: replace(prior.output, i +% 2, state) };
+}
+
+// Fixed response = renderer tag, visible capability count, 64 milestone states.
+fn plan(route: [byte; up_to 64], schema_matches: bool, identity_matches: bool,
+    capability_count: u64, verdict: [u64; up_to 64], schema: [u64; up_to 64],
+    producer: [u64; up_to 64], validation: [u64; up_to 64], receipt: [u64; up_to 64],
+    subject: [u64; up_to 64], blocked: [u64; up_to 64], dependencies: [u64; up_to 64],
+    known: [u64; up_to 64]) -> (result: [u64; 66]) {
+    let tag: u64 = select_route(route);
+    let n: u64 = verdict.len;
+    if !schema_matches || !identity_matches || tag == 0
+        || schema.len != n || producer.len != n || validation.len != n
+        || receipt.len != n || subject.len != n || blocked.len != n
+        || dependencies.len != n || known.len != n { return [0; 66]; }
+    let limit: u64 = select(capability_count > 12, 12, capability_count);
+    let empty: [u64; 66] = [0; 66];
+    let header: [u64; 66] = replace(replace(empty, 0, tag), 1, limit);
+    iterate i over verdict carrying progress: Progress = Progress { complete: 0, output: header } {
+        next progress = advance(progress, i, verdict[i], schema[i], producer[i], validation[i],
+            receipt[i], subject[i], blocked[i], dependencies[i], known[i]);
+    }
+    return progress.output;
+}

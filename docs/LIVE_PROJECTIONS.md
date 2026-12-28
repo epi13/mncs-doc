@@ -32,3 +32,23 @@ step budget. The README and replacement must each fit in 1,024 bytes.
 The full repository README exceeds this limit. Oversized README files
 and ambiguous markers are rejected before publication. Provider repair
 requires an explicit process grant and verifies before and after repair.
+
+## Environment semantic state
+
+The read-only documentation-projection provider accepts the semantic-project
+command with --state and --route. Add --result-envelope to return
+mncs.projection-render-result/1 for Environment. The interpretation provider
+supplies semantic-project as a fixed argument. Each call reads one regular
+UTF-8 state file up to 16 MiB, compares the canonical source identity, and
+invokes the installed mncs-gen10 CLI with no process or filesystem grants
+for native code. It writes only to stdout and private temporary transport
+storage. Environment owns publication, claims and output validation.
+
+The native render plan selects human.repository-overview, human.structure,
+human.roadmap, machine.project-view, machine.verbatim-copy,
+query.capabilities, query.dependencies or query.blockers. It limits the
+overview to twelve capabilities and evaluates at most 64 ordered milestones
+through mncs.doc.state.v1. A stale identity, unknown route, missing native
+runtime or malformed decision fails closed. Repository-specific modules,
+arbitrary output paths and legacy project-apply operations are unsupported.
+The independent flat-file CLI still uses its fixed Doc template.

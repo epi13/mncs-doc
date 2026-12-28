@@ -38,48 +38,16 @@ and are consumed read-only.
 
 ## Quick start
 
-```text
-export MNCS_BIN=/path/to/mncs   # or place mncs on PATH
-python3 tools/mncs_doc.py extract --source path/to/module.mncs --output model.json
-python3 tools/mncs_doc.py render --model model.json --format markdown --output api.md
-python3 tools/mncs_doc.py validate --model model.json
-python3 tools/mncs_doc.py query --model model.json --qualified my.module::my_fn --format text
+Use the [native projection operations](docs/LIVE_PROJECTIONS.md) for a flat,
+single-writer workspace. For Environment semantic state, run the read-only
+codec from the repository root with the installed Gen-10 CLI on PATH.
+
+```sh
+python3 tools/semantic.py semantic-project --state tests/fixtures/semantic-state.json --route machine.project-view --result-envelope
+mncs-gen10 test tests/native/render_plan_tests.mncs --library native --library ../mncs-test/native --format text
 ```
 
-Full command and schema reference: [`docs/MODEL.md`](docs/MODEL.md).
-Authoring conventions (comments, `[[xrefs]]`, `@example`):
-[`docs/AUTHORING.md`](docs/AUTHORING.md).
-Known metadata gaps: [`docs/PRESSURES.md`](docs/PRESSURES.md).
-
-## Repository layout
-
-- `native/mncs/doc/model.mncs` — native verdict lattice (link status,
-  severity, example state, tally folding) with self-contained tests.
-  Doc documents this module with itself.
-- `tools/mncs_doc.py` — host adapter: extract, render, index, query,
-  validate (including opt-in `--verify-examples`).
-- `tools/project.py` — deterministic README/RFC-index/roadmap
-  projections over family context (retained; see
-  [`docs/PROJECTIONS.md`](docs/PROJECTIONS.md)).
-- `tests/fixtures/*.mncs` — MNCS fixtures for the semantic test suite.
-- `tests/test_doc.py` — extraction, signatures, identity, xrefs,
-  examples, staleness, determinism, rendering, query.
-- `tests/test_projection.py` — projection adapter tests (retained).
-- `docs/ARCHITECTURE.md`, `docs/MODEL.md`, `docs/AUTHORING.md`,
-  `docs/PRESSURES.md`, `docs/LANGUAGE_PRESSURES.md`,
-  `docs/rfcs/0001-foundation.md`.
-
-## Verification
-
-```text
-python3 -m pip install pytest
-python3 -m pytest -q -m "not native"
-```
-
-`MNCS_BIN` (or `mncs` on `PATH`) must point at the compiler binary;
-inventory-backed tests skip cleanly without it. Native semantic-provider
-integration tests are marked `native` and require the full family checkout:
-Forge, Doctor, Commons, and a built `mncs-language` CLI with its embed
-library. Run them from that checkout with `MNCS_WORKSPACE_ROOT` and
-`MNCS_BIN` set. The standalone documentation CI runs the documentation and
-adapter unit tests without claiming the native runtime was verified.
+The [provider contract](docs/LIVE_PROJECTIONS.md#environment-semantic-state)
+covers the supported routes and limits. The historical extraction,
+validation and index commands in older documentation relied on retired
+host tools. Their source declarations alone do not establish availability.

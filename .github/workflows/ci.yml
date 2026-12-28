@@ -15,9 +15,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Enforce pure MNCS repository boundary (zero maintained host-language source)
+      - name: Confine host code to the Environment wire and Markdown codec
         run: |
-          host_files=$(git ls-files | grep -E '\.(py|rs|c|h|inc|sh|ps1|bat|cmd|js|ts|mjs|go|ini)$|(^|/)(Makefile|pyproject\.toml|Cargo\.toml|Cargo\.lock)$' || true)
+          host_files=$(git ls-files | grep -E '\.(py|rs|c|h|inc|sh|ps1|bat|cmd|js|ts|mjs|go|ini)$|(^|/)(Makefile|pyproject\.toml|Cargo\.toml|Cargo\.lock)$' | grep -vxF tools/semantic.py || true)
           if [[ -n "$host_files" ]]; then
             echo "::error::Unexpected maintained host-language files present:"
             echo "$host_files"
@@ -28,7 +28,7 @@ jobs:
             echo "::error::Expected at least 13 native .mncs files, found $mncs_count"
             exit 1
           fi
-          echo "Verified pure MNCS boundary: 0 host-language files, $mncs_count native .mncs files."
+          echo "Verified isolated projection codec, $mncs_count native .mncs files."
 
       - name: Verify native MNCS projection modules and .mncs semantic artifacts
         run: |
@@ -60,3 +60,42 @@ jobs:
 
           print(f"Verified {len(required_mncs)} native MNCS files and {len(mncs_jsons)} .mncs semantic artifacts.")
           PY
+
+      - uses: actions/checkout@v4
+        with:
+          repository: epi13/mncs-language
+          ref: f06513c35583ab74258b360ca4a903d9b487f14f
+          path: deps/language
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: epi13/mncs-test
+          ref: 312bb983067d60b160424fe5397e9a53b917dad5
+          path: deps/test
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: epi13/mncs-stdlib
+          ref: 90eaa0c5a94355ab7f3ecaf46c0f93c79d62e4b0
+          path: deps/stdlib
+          persist-credentials: false
+      - name: Build pinned Gen-10 CLI
+        run: cargo build --locked --manifest-path deps/language/Cargo.toml -p mncs-cli
+      - name: Verify native suites and the Environment render protocol
+        run: |
+          set -euo pipefail
+          root=$(mktemp -d)
+          ln -s "$PWD/deps/language/target/debug/mncs" "$root/mncs-gen10"
+          export PATH="$root:$PATH"
+          for suite in native/mncs/doc/projection.mncs tests/native/{semantic_projection,render_plan,live_engine}_tests.mncs; do
+            mncs-gen10 test "$suite" --library native --library deps/test/native --library deps/stdlib/library --step-budget 20000000 --format json > "$root/report"
+            jq -e '.verdict == "PASS" and .summary.passed > 0 and .summary.passed == .selection.available_test_count and .execution.fallback == false' "$root/report"
+          done
+          codec=$(jq -er '.contracts.provides[] | select(.contract=="documentation-projection") | .invocation.path' .mncs/project.json)
+          test "$codec" = tools/semantic.py
+          state=tests/fixtures/semantic-state.json
+          python3 "$codec" semantic-project --state "$state" --route machine.project-view --result-envelope > "$root/out"
+          jq -e --arg id "$(jq -r .identity "$state")" '.source_identity==$id and .renderer=="machine.project-view" and (.content|fromjson|.purpose)=="こんにちは 🌍"' "$root/out"
+          jq '.values.purpose="tampered"' "$state" > "$root/bad"
+          if python3 "$codec" semantic-project --state "$root/bad" --route machine.project-view > "$root/refused"; then exit 1; else test "$?" = 2; fi
+          test ! -s "$root/refused"

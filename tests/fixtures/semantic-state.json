@@ -1,0 +1,8 @@
+{
+  "schema_version": "mncs.semantic-state/1",
+  "values": {
+    "purpose": "こんにちは 🌍",
+    "repository": "demo"
+  },
+  "identity": "sha256:ff68a0b59608d063d38162481f5dcd2e10b806901ae46b77c575101dcfd73aa4"
+}

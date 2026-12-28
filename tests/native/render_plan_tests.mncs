@@ -1,0 +1,28 @@
+mncs 0.19;
+module mncs.doc.tests.render_plan;
+use mncs.test.assertions;
+use mncs.test.suite;
+use mncs.doc.render_plan.v1 as render;
+
+test identity_and_exact_routes() -> (result: TestResult) {
+    let name: [byte; up_to 64] = [109, 97, 99, 104, 105, 110, 101, 46, 112, 114, 111, 106, 101, 99, 116, 45, 118, 105, 101, 119];
+    let view: [u64; 66] = render.plan(name, true, true, 19, [], [], [], [], [], [], [], [], []);
+    let stale: [u64; 66] = render.plan(name, true, false, 19, [], [], [], [], [], [], [], [], []);
+    let invalid: [u64; 66] = render.plan(name, false, true, 19, [], [], [], [], [], [], [], [], []);
+    return from_assertion(equals_bool(true, view[0] == 2 && view[1] == 12
+        && stale[0] == 0 && invalid[0] == 0 && render.select_route([109]) == 0
+        && render.select_route([227, 129, 130]) == 0, 67101));
+}
+
+test roadmap_preserves_unknown_and_dependency_order() -> (result: TestResult) {
+    let name: [byte; up_to 64] = [104, 117, 109, 97, 110, 46, 114, 111, 97, 100, 109, 97, 112];
+    let yes: [u64; up_to 64] = [1,1,1,1,1,1,1,1];
+    let p: [u64; 66] = render.plan(name, true, true, 0, [1,1,1,1,1,1,0,2],
+        yes, yes, yes, [1,1,1,0,1,1,1,1], [1,1,1,1,0,1,1,1],
+        [0,0,0,0,0,1,0,0], [0,1,8,0,0,0,0,0], yes);
+    let malformed: [u64; 66] = render.plan(name, true, true, 0,
+        [1], [], [], [], [], [], [], [], []);
+    return from_assertion(equals_bool(true, p[0] == 6 && p[2] == 1 && p[3] == 1
+        && p[4] == 0 && p[5] == 3 && p[6] == 3 && p[7] == 2 && p[8] == 2
+        && p[9] == 3 && malformed[0] == 0, 67102));
+}
