@@ -77,3 +77,59 @@ fn plan(route: [byte; up_to 64], schema_matches: bool, identity_matches: bool,
     }
     return progress.output;
 }
+
+// The wire carries the original labels. An empty label also represents a
+// missing or unrepresentable value, which cannot match an accepted label.
+fn evidence_verdict(label: [byte; up_to 64]) -> (result: u64) {
+    if equal(label, [112,97,115,115]) { return 1; } // pass
+    if equal(label, [102,97,105,108]) { return 0; } // fail
+    return 2;
+}
+
+fn evidence_schema(label: [byte; up_to 64]) -> (result: bool) {
+    // mncs.semantic-evidence/1
+    return equal(label, [109, 110, 99, 115, 46, 115, 101, 109, 97, 110, 116, 105, 99, 45, 101, 118, 105, 100, 101, 110, 99, 101, 47, 49]);
+}
+
+// One extra slot represents all unresolved references. Repeated references
+// are idempotent. Never shift by the unresolved sentinel.
+record Dependencies { mask: u64, known: bool }
+
+fn dependency_set(refs: [u64; up_to 65], count: u64) -> (result: Dependencies) {
+    iterate i over refs carrying deps: Dependencies = Dependencies { mask: 0, known: true } {
+        let index: u64 = refs[i];
+        let valid: bool = index < count && index < 64;
+        let bit: u64 = (1 as u64) << (index & 63);
+        next deps = Dependencies { mask: select(valid, deps.mask | bit, deps.mask),
+            known: deps.known && valid };
+    }
+    return deps;
+}
+
+record Inventory {
+    verdicts: [u64; 64], schemas: [u64; 64], masks: [u64; 64], known: [u64; 64]
+}
+
+fn render_fields(route: [byte; up_to 64], schema: [byte; up_to 64], identity_matches: bool,
+    capability_count: u64, verdicts: [[byte; up_to 64]; up_to 64],
+    schemas: [[byte; up_to 64]; up_to 64], producer: [u64; up_to 64],
+    validation: [u64; up_to 64], receipt: [u64; up_to 64], subject: [u64; up_to 64],
+    blocked: [u64; up_to 64], references: [[u64; up_to 65]; up_to 64]) -> (result: [u64; 66]) {
+    let n: u64 = verdicts.len;
+    if schemas.len != n || references.len != n { return [0; 66]; }
+    let empty: [u64; 64] = [0; 64];
+    let initial: Inventory = Inventory { verdicts: empty, schemas: empty, masks: empty, known: empty };
+    iterate i over verdicts carrying rows: Inventory = initial {
+        let deps: Dependencies = dependency_set(references[i], n);
+        next rows = Inventory {
+            verdicts: replace(rows.verdicts, i, evidence_verdict(verdicts[i])),
+            schemas: replace(rows.schemas, i, evidence_schema(schemas[i]) as u64),
+            masks: replace(rows.masks, i, deps.mask),
+            known: replace(rows.known, i, deps.known as u64)
+        };
+    }
+    // mncs.semantic-state/1
+    return plan(route, equal(schema, [109, 110, 99, 115, 46, 115, 101, 109, 97, 110, 116, 105, 99, 45, 115, 116, 97, 116, 101, 47, 49]), identity_matches, capability_count,
+        rows.verdicts[0..n], rows.schemas[0..n], producer, validation, receipt, subject,
+        blocked, rows.masks[0..n], rows.known[0..n]);
+}

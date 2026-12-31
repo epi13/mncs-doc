@@ -39,3 +39,23 @@ test blockers_select_unfinished_rows_in_declaration_order() -> (result: TestResu
     return from_assertion(equals_bool(true, mixed[0] == 7 && mixed[1] == 14
         && empty[1] == 0 && full[1] == 18446744073709551615, 67103));
 }
+
+test raw_evidence_requires_exact_labels_and_resolved_dependencies() -> (result: TestResult) {
+    let route: [byte; up_to 64] = [113,117,101,114,121,46,98,108,111,99,107,101,114,115];
+    let state: [byte; up_to 64] = [109, 110, 99, 115, 46, 115, 101, 109, 97, 110, 116, 105, 99, 45, 115, 116, 97, 116, 101, 47, 49];
+    let schema: [byte; up_to 64] = [109, 110, 99, 115, 46, 115, 101, 109, 97, 110, 116, 105, 99, 45, 101, 118, 105, 100, 101, 110, 99, 101, 47, 49];
+    let pass_label: [byte; up_to 64] = [112,97,115,115];
+    let yes: [u64; up_to 64] = [1; 8];
+    let result_words: [u64; 66] = render.render_fields(route, state, true, 0,
+        [pass_label, pass_label, pass_label, pass_label, pass_label, [102,97,105,108],
+         [112,97,115,115,33], pass_label],
+        [schema, schema, schema, schema, schema, schema, schema, []],
+        yes, yes, yes, yes, [0; 8], [[], [0,0], [3], [3], [8], [], [], []]);
+    let invalid: [u64; 66] = render.render_fields(route, [], true, 0, [], [], [], [], [], [], [], []);
+    let high: render.Dependencies = render.dependency_set([63,63,64], 64);
+    return from_assertion(equals_bool(true, result_words[0] == 7 && result_words[1] == 252
+        && result_words[2] == 1 && result_words[3] == 1 && result_words[4] == 0
+        && result_words[5] == 0 && result_words[6] == 0 && result_words[7] == 2
+        && result_words[8] == 3 && result_words[9] == 3 && invalid[0] == 0
+        && !high.known && high.mask == 9223372036854775808, 67104));
+}

@@ -28,6 +28,17 @@ def sequence(kind, values):
     return {"sequence": {"values": [{kind: {"value": int(v)}} for v in values]}}
 
 
+def label(value):
+    # Protocol labels are bounded ASCII. Preserve unknown rather than truncating.
+    if not isinstance(value, str) or len(value) > 64 or not value.isascii():
+        value = ""
+    return sequence("byte", value.encode("ascii"))
+
+
+def integer(value):
+    return {"integer": {"value": int(value)}}
+
+
 def observations(values):
     items = values.get("intent", {}).get("milestones", [])
     if not isinstance(items, list) or len(items) > 64:
@@ -40,18 +51,17 @@ def observations(values):
         proof = values.get("evidence", {}).get(item.get("evidence"), {})
         slot = item.get("subject_slot")
         receipt = {k: v for k, v in proof.items() if k != "receipt_identity"}
-        deps = set(item.get("dependencies", []))
+        refs = {indices.get(d, len(items)) for d in item.get("dependencies", [])}
         rows.append((
-            {"fail": 0, "pass": 1}.get(proof.get("verdict"), 2),
-            proof.get("schema_version") == "mncs.semantic-evidence/1",
-            bool(proof.get("producer")), bool(proof.get("validation")),
-            proof.get("receipt_identity") == identity(receipt),
-            slot in values and proof.get("subject_identity") == identity(values[slot]),
-            bool(item.get("blockers")), sum(1 << indices[d] for d in deps if d in indices),
-            deps <= indices.keys(),
+            label(proof.get("verdict")), label(proof.get("schema_version")),
+            integer(bool(proof.get("producer"))), integer(bool(proof.get("validation"))),
+            integer(proof.get("receipt_identity") == identity(receipt)),
+            integer(slot in values and proof.get("subject_identity") == identity(values[slot])),
+            integer(bool(item.get("blockers"))), sequence("integer", sorted(refs)),
         ))
         ids.append(identity(proof) if proof else None)
-    return items, ids, [sequence("integer", [row[i] for row in rows]) for i in range(9)]
+    columns = [{"sequence": {"values": [row[i] for row in rows]}} for i in range(8)]
+    return items, ids, columns
 
 
 def native_words(module, function, args):
@@ -75,12 +85,12 @@ def render(model, route):
     caps = values.get("capabilities") or []
     args = [
         sequence("byte", route.encode("ascii")),
-        {"boolean": {"value": model.get("schema_version") == "mncs.semantic-state/1"}},
+        label(model.get("schema_version")),
         {"boolean": {"value": model["identity"] == identity(
             {k: v for k, v in model.items() if k != "identity"})}},
-        {"integer": {"value": len(caps)}}, *rows,
+        integer(len(caps)), *rows,
     ]
-    words = native_words("render_plan", "plan", args)
+    words = native_words("render_plan", "render_fields", args)
     if len(words) != 66 or words[0] == 0:
         raise ValueError("source identity, schema or route refused")
     tag, metadata, *states = words
@@ -169,7 +179,7 @@ def region_envelope(args):
               begin, begin + len(BEGIN), end, end + len(END),
               int(args.create), args.sources, args.template_present)
     words = native_words("projection", "region_plan",
-                         [{"integer": {"value": value}} for value in fields])
+                         [integer(value) for value in fields])
     if len(words) != 5 or any(type(w) is not int for w in words):
         raise ValueError("invalid region response")
     status, admitted, reason, start, stop = words
