@@ -26,3 +26,16 @@ test roadmap_preserves_unknown_and_dependency_order() -> (result: TestResult) {
         && p[4] == 0 && p[5] == 3 && p[6] == 3 && p[7] == 2 && p[8] == 2
         && p[9] == 3 && malformed[0] == 0, 67102));
 }
+
+test blockers_select_unfinished_rows_in_declaration_order() -> (result: TestResult) {
+    let name: [byte; up_to 64] = [113,117,101,114,121,46,98,108,111,99,107,101,114,115];
+    let yes: [u64; up_to 64] = [1,1,1,1,1];
+    let mixed: [u64; 66] = render.plan(name, true, true, 12, [1,0,1,2,1],
+        yes, yes, yes, yes, yes, [0; 5], [0,0,2,0,1], yes);
+    let empty: [u64; 66] = render.plan(name, true, true, 12, [], [], [], [], [], [], [], [], []);
+    let all: [u64; up_to 64] = [1; 64];
+    let full: [u64; 66] = render.plan(name, true, true, 0, [2; 64],
+        all, all, all, all, all, [0; 64], [0; 64], all);
+    return from_assertion(equals_bool(true, mixed[0] == 7 && mixed[1] == 14
+        && empty[1] == 0 && full[1] == 18446744073709551615, 67103));
+}

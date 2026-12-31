@@ -83,8 +83,9 @@ def render(model, route):
     words = native_words("render_plan", "plan", args)
     if len(words) != 66 or words[0] == 0:
         raise ValueError("source identity, schema or route refused")
-    tag, limit, *states = words
+    tag, metadata, *states = words
     if tag == 1:
+        limit = metadata
         lines = ["## Project entry", "", str(values.get("purpose", "Purpose unavailable.")), ""]
         for command in values.get("entry") or []:
             lines += ["```bash", command, "```", ""]
@@ -111,9 +112,10 @@ def render(model, route):
     elif tag in (6, 7):
         labels = ("open", "complete", "blocked", "unknown")
         board = [dict(item, state=labels[state], evidence_identity=eid)
-                 for item, state, eid in zip(items, states, ids)]
+                 for i, (item, state, eid) in enumerate(zip(items, states, ids))
+                 if tag == 6 or metadata & (1 << i)]
         if tag == 7:
-            return [row for row in board if row["state"] != "complete"]
+            return board
         lines = ["## Evidence-bound roadmap", ""]
         for row in board:
             lines += [f"- **{row['state']}** — {row['title']} (`{row['id']}`)"]

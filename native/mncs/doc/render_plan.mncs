@@ -50,7 +50,9 @@ fn advance(prior: Progress, i: u64, verdict: u64, schema: u64, producer: u64,
     return Progress { complete: mask, output: replace(prior.output, i +% 2, state) };
 }
 
-// Fixed response = renderer tag, visible capability count, 64 milestone states.
+// Fixed response = renderer tag, route metadata, 64 milestone states.
+// query.blockers selects rows by declaration index. Other routes get the
+// visible capability count. Only completed milestones are omitted.
 fn plan(route: [byte; up_to 64], schema_matches: bool, identity_matches: bool,
     capability_count: u64, verdict: [u64; up_to 64], schema: [u64; up_to 64],
     producer: [u64; up_to 64], validation: [u64; up_to 64], receipt: [u64; up_to 64],
@@ -68,6 +70,10 @@ fn plan(route: [byte; up_to 64], schema_matches: bool, identity_matches: bool,
     iterate i over verdict carrying progress: Progress = Progress { complete: 0, output: header } {
         next progress = advance(progress, i, verdict[i], schema[i], producer[i], validation[i],
             receipt[i], subject[i], blocked[i], dependencies[i], known[i]);
+    }
+    if tag == 7 {
+        let declared: u64 = select(n == 64, 18446744073709551615, ((1 as u64) << (n & 63)) -% 1);
+        return replace(progress.output, 1, declared ^ progress.complete);
     }
     return progress.output;
 }
